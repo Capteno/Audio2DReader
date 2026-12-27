@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <PropertyGroup Label="OpenCVConfig">
+    <!--
+      Modifie ces deux lignes selon ton installation OpenCV :
+
+      Option A – binaires téléchargés depuis opencv.org :
+        OpenCVDir   = C:\opencv
+        OpenCVVer   = 4100   (pour OpenCV 4.10.x → opencv_world4100.lib)
+
+      Option B – installé via vcpkg (C:\vcpkg) :
+        OpenCVDir   = C:\vcpkg\installed\x64-windows
+        OpenCVVer   = (non utilisé, vcpkg gère les noms)
+    -->
+    <OpenCVDir>C:\opencv</OpenCVDir>
+    <OpenCVVer>4120</OpenCVVer>
+    <OpenCVBin>$(OpenCVDir)\build\x64\vc16\bin</OpenCVBin>
+  </PropertyGroup>
+
+  <!-- ── Includes ──────────────────────────────────────────────────────────── -->
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(OpenCVDir)\build\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+  <!-- ── Lib dir + link (Debug) ────────────────────────────────────────────── -->
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <Link>
+      <AdditionalLibraryDirectories>$(OpenCVDir)\build\x64\vc17\lib;$(OpenCVDir)\build\x64\vc16\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opencv_world$(OpenCVVer)d.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>xcopy /y /d "$(OpenCVBin)\opencv_world$(OpenCVVer)d.dll" "$(OutDir)" &amp;&amp; xcopy /y /d "$(OpenCVBin)\opencv_videoio_ffmpeg$(OpenCVVer)_64.dll" "$(OutDir)"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+
+  <!-- ── Lib dir + link (Release) ──────────────────────────────────────────── -->
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <Link>
+      <AdditionalLibraryDirectories>$(OpenCVDir)\build\x64\vc17\lib;$(OpenCVDir)\build\x64\vc16\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opencv_world$(OpenCVVer).lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>xcopy /y /d "$(OpenCVBin)\opencv_world$(OpenCVVer).dll" "$(OutDir)" &amp;&amp; xcopy /y /d "$(OpenCVBin)\opencv_videoio_ffmpeg$(OpenCVVer)_64.dll" "$(OutDir)"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+
+</Project>
