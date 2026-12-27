@@ -11,7 +11,7 @@ This is a C++ rewrite of a Python prototype made during an internship on reading
 1. **Find the sonogram.** Otsu threshold, morphological closing, then the largest contour reduced to four corners.
 2. **Flatten it.** A homography turns it into an image of 256 mel bands, low frequencies on top.
 3. **Read a column.** The column under the centre of the frame goes from grey levels to decibels, then from mel bands to STFT bins.
-4. **Rebuild the phase.** A sonogram only holds magnitudes. The phase is recovered in real time with [RT-PGHI](https://ltfat.org/notes/ltfatnote048.pdf), then an inverse STFT gives the sound.
+4. **Rebuild the phase.** A sonogram only holds magnitudes. The phase is recovered in real time with [RT-PGHI](https://ltfat.org/notes/ltfatnote043.pdf), then an inverse STFT gives the sound.
 
 The sound is generated continuously from the current column, so its pitch does not depend on the scanning speed or direction.
 
