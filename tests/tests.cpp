@@ -57,6 +57,15 @@ int main() {
     noSonogram(cv::Rect(0, 100, 300, 300)) = cv::Scalar::all(230);
     check(analyse(noSonogram, {}).mel.empty(), "no sound on a table with blank paper");
 
+    // A grey bar under the cursor must stay solid, not be reduced to its edges.
+    cv::Mat bar(540, 960, CV_8UC3, cv::Scalar::all(230));
+    bar(cv::Rect(280, 170, 400, 200)) = cv::Scalar::all(30);
+    bar(cv::Rect(470, 170, 20, 200)) = cv::Scalar::all(100);
+    cv::line(bar, {300, 200}, {400, 200}, cv::Scalar::all(220), 4);
+    const Analysis solid = analyse(bar, {});
+    check(solid.cursor > 0 && cv::countNonZero(solid.sonogram.col(solid.cursor)) == kMelBands, "a grey bar stays solid");
+    check(solid.sonogram.at<uchar>(200, solid.cursor / 4) == 0, "the background is black");
+
     // The same column, read for one second, must be a steady tone at the pitch of its band.
     Synth synth;
     std::vector<float> sound(kSampleRate);

@@ -7,9 +7,8 @@ constexpr int kMelBands = 256;
 struct Settings {
     int   thresholdOffset = 0;    // added to the Otsu threshold
     int   closing         = 50;   // iterations; fills the bright parts of the sonogram
-    bool  noiseGate       = true;
-    float gateVariance    = 100;  // flat and dark areas below these two limits are silenced
-    float gateMean        = 128;
+    bool  removeBackground = true; // glare and washed-out ink make black look grey
+    float noiseFloor      = 10;   // grey levels up to this one are silent
     float minDb           = -5;   // level of black and white pixels
     float maxDb           = 70;
 };

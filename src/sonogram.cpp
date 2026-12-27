@@ -29,13 +29,20 @@ std::vector<cv::Point2f> findQuad(const std::vector<cv::Point>& contour) {
     return quad;
 }
 
-cv::Mat noiseGate(const cv::Mat& image, const Settings& s) {
-    cv::Mat mean, meanOfSquares, gated = image.clone();
-    cv::blur(image, mean, {3, 3});
-    cv::blur(image.mul(image), meanOfSquares, {3, 3});
-    cv::Mat variance = meanOfSquares - mean.mul(mean);
-    gated.setTo(0, (variance < s.gateVariance) & (mean < s.gateMean));
-    return gated;
+// Subtracts the local black level, then the noise floor. Both keep the shape of the strokes.
+cv::Mat denoise(const cv::Mat& image, const Settings& s) {
+    cv::Mat clean = image;
+    if (s.removeBackground) {
+        const cv::Size window(101, 101);  // wider than any stroke
+        cv::Mat black;
+        cv::morphologyEx(image, black, cv::MORPH_OPEN, cv::Mat::ones(window, CV_8U));
+        cv::blur(black, black, window);
+        clean = image - black;
+    }
+    double high;
+    cv::minMaxLoc(clean, nullptr, &high);
+    clean = cv::max((clean - s.noiseFloor) * (255 / std::max(1.0, high - s.noiseFloor)), 0);
+    return clean;
 }
 
 } // namespace
@@ -88,7 +95,7 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
 
     image.convertTo(image, CV_32F);
     cv::normalize(image, image, 0, 255, cv::NORM_MINMAX);
-    if (s.noiseGate) image = noiseGate(image, s);
+    image = denoise(image, s);
     image.convertTo(a.sonogram, CV_8U);
 
     const float centreY = (quad[0].y + quad[1].y + quad[2].y + quad[3].y) / 4;

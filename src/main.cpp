@@ -57,7 +57,7 @@ struct Speaker {
             auto* self = static_cast<Speaker*>(device->pUserData);
             auto* samples = static_cast<float*>(out);
             self->synth.render(samples, int(count));
-            for (ma_uint32 i = 0; i < count; ++i) samples[i] = std::tanh(samples[i] * self->volume / 50);  // 50: usual level of a sonogram
+            for (ma_uint32 i = 0; i < count; ++i) samples[i] = std::tanh(samples[i] * self->volume / 35);  // 35: usual level of a sonogram
         };
         ready = ma_device_init(nullptr, &config, &device) == MA_SUCCESS && ma_device_start(&device) == MA_SUCCESS;
     }
@@ -259,11 +259,8 @@ void drawPanel(App& app, GLFWwindow* window) {
     ImGui::SeparatorText("Sonogram to sound");
     app.refresh |= ImGui::DragFloatRange2("Levels", &s.minDb, &s.maxDb, 0.5f, -60, 90, "%.0f dB", "%.0f dB",
                                           ImGuiSliderFlags_AlwaysClamp);
-    app.refresh |= ImGui::Checkbox("Noise gate", &s.noiseGate);
-    ImGui::BeginDisabled(!s.noiseGate);
-    app.refresh |= ImGui::SliderFloat("Variance", &s.gateVariance, 0, 1000, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-    app.refresh |= ImGui::SliderFloat("Mean", &s.gateMean, 0, 255, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::EndDisabled();
+    app.refresh |= ImGui::SliderFloat("Noise floor", &s.noiseFloor, 0, 100, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+    app.refresh |= ImGui::Checkbox("Remove the background", &s.removeBackground);
     if (ImGui::Button("Reset")) {
         s = {};
         app.refresh = true;
