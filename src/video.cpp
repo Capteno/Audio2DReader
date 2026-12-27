@@ -20,8 +20,9 @@ void Video::load(std::stop_token stop, std::string path) {
 
         cv::Mat image;
         while (!stop.stop_requested() && capture.read(image)) {
+            // Larger frames cost four times more to decode, for no measurable gain in the sound.
             const double scale = 960.0 / std::max(image.cols, image.rows);
-            cv::resize(image, image, {}, scale, scale, scale < 1 ? cv::INTER_AREA : cv::INTER_LINEAR);
+            if (scale < 1) cv::resize(image, image, {}, scale, scale, cv::INTER_AREA);
             std::vector<uchar> jpeg;
             cv::imencode(".jpg", image, jpeg, {cv::IMWRITE_JPEG_QUALITY, 95});
             std::lock_guard lock(mutex_);

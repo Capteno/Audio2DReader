@@ -22,11 +22,78 @@ std::vector<cv::Point2f> findQuad(const std::vector<cv::Point>& contour) {
     std::sort(quad.begin(), quad.end(), [](auto a, auto b) { return a.y < b.y; });
     if (quad[0].x > quad[1].x) std::swap(quad[0], quad[1]);
     if (quad[3].x > quad[2].x) std::swap(quad[2], quad[3]);
-
-    // Stay clear of the blurred border.
-    const cv::Point2f inset[] = {{2, 2}, {-2, 2}, {-2, -2}, {2, -2}};
-    for (int i = 0; i < 4; ++i) quad[i] += inset[i];
     return quad;
+}
+
+// Fits each side to the strongest dark-to-light step within `reach` pixels, then intersects the sides.
+std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::Point2f>& quad, float reach) {
+    constexpr int kPoints = 80;
+    constexpr float kStep = 0.5f;
+    const int depth = int(2 * reach / kStep) + 1;
+    const cv::Point2f centre = (quad[0] + quad[1] + quad[2] + quad[3]) / 4;
+
+    cv::Vec4f sides[4];  // direction, point
+    for (int side = 0; side < 4; ++side) {
+        const cv::Point2f from = quad[side], along = quad[(side + 1) % 4] - from, middle = from + along / 2;
+        const cv::Point2f direction = along / float(cv::norm(along));
+        cv::Point2f outward(direction.y, -direction.x);
+        if (outward.dot(middle - centre) < 0) outward = -outward;
+        sides[side] = {direction.x, direction.y, middle.x, middle.y};
+
+        // The sonogram runs out of the frame here: there is no edge to find.
+        const cv::Point2f beyond = middle + outward * reach;
+        if (!cv::Rect2f(0, 0, gray.cols - 1.f, gray.rows - 1.f).contains(beyond)) continue;
+
+        cv::Mat map(kPoints, depth, CV_32FC2), profiles, steps;
+        for (int i = 0; i < kPoints; ++i)
+            for (int j = 0; j < depth; ++j)
+                map.at<cv::Point2f>(i, j) = from + along * (0.05f + 0.9f * i / (kPoints - 1)) + outward * (j * kStep - reach);
+        cv::remap(gray, profiles, map, {}, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+        profiles.convertTo(profiles, CV_32F);
+        cv::GaussianBlur(profiles, profiles, {5, 1}, 0);
+        cv::Sobel(profiles, steps, CV_32F, 1, 0, 1);
+
+        std::vector<cv::Point2f> edge;
+        for (int i = 0; i < kPoints; ++i) {
+            double step;
+            cv::Point at;
+            cv::minMaxLoc(steps.row(i), nullptr, &step, nullptr, &at);
+            if (step < 10 || at.x == 0 || at.x == depth - 1) continue;
+            const float* s = steps.ptr<float>(i) + at.x;
+            const float peak = (s[-1] - s[1]) / (2 * (s[-1] - 2 * s[0] + s[1]) - 1e-6f);
+            edge.push_back(from + along * (0.05f + 0.9f * i / (kPoints - 1)) + outward * ((at.x + peak) * kStep - reach));
+        }
+        if (edge.size() >= kPoints / 3) cv::fitLine(edge, sides[side], cv::DIST_HUBER, 0, 0.01, 0.01);
+    }
+
+    std::vector<cv::Point2f> refined(4);
+    for (int i = 0; i < 4; ++i) {
+        const cv::Vec4f a = sides[(i + 3) % 4], b = sides[i];
+        const float cross = a[0] * b[1] - a[1] * b[0];
+        if (std::abs(cross) < 0.1f) return quad;
+        const float t = ((b[2] - a[2]) * b[1] - (b[3] - a[3]) * b[0]) / cross;
+        refined[i] = {a[2] + t * a[0], a[3] + t * a[1]};
+        if (cv::norm(refined[i] - quad[i]) > 3 * reach) return quad;
+    }
+    return refined;
+}
+
+// Reads the quad as an image of one pixel per band and column.
+cv::Mat flatten(const cv::Mat& gray, const cv::Mat& toFlat, int columns, float height) {
+    // Warping skips pixels when it shrinks, so warp large and average.
+    const int factor = std::max(1, int(std::ceil(height / kMelBands)));
+    const double offset = (factor - 1) / 2.0;
+    const cv::Mat enlarge = (cv::Mat_<double>(3, 3) << factor, 0, offset, 0, factor, offset, 0, 0, 1);
+    cv::Mat image;
+    cv::warpPerspective(gray, image, enlarge * toFlat, {columns * factor, kMelBands * factor}, cv::INTER_LINEAR,
+                        cv::BORDER_REPLICATE);
+    cv::resize(image, image, {columns, kMelBands}, 0, 0, cv::INTER_AREA);
+
+    // The white paper bleeds over the border: extend what is just inside.
+    const int bleed = std::min(columns / 4, int(std::ceil(2 * kMelBands / height)) + 1);
+    const cv::Rect clean(bleed, bleed, columns - 2 * bleed, kMelBands - 2 * bleed);
+    cv::copyMakeBorder(image(clean).clone(), image, bleed, bleed, bleed, bleed, cv::BORDER_REPLICATE);
+    return image;
 }
 
 // Subtracts the local black level, then the noise floor. Both keep the shape of the strokes.
@@ -49,12 +116,16 @@ cv::Mat denoise(const cv::Mat& image, const Settings& s) {
 
 Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     Analysis a;
-    cv::Mat gray, brightest, padded, blurred;
+    cv::Mat gray, small, brightest, padded, blurred;
     cv::cvtColor(bgr, gray, cv::COLOR_BGR2GRAY);
+
+    // The sonogram is found on a small image, then read from the full one.
+    const float scale = std::max(bgr.cols, bgr.rows) / 960.f;
+    cv::resize(bgr, small, {cvRound(bgr.cols / scale), cvRound(bgr.rows / scale)}, 0, 0, cv::INTER_AREA);
 
     // The brightest channel tells the black sonogram from a coloured table, which looks dark in grey levels.
     cv::Mat channels[3];
-    cv::split(bgr, channels);
+    cv::split(small, channels);
     brightest = cv::max(cv::max(channels[0], channels[1]), channels[2]);
 
     // A white margin closes the outline when the sonogram runs out of the frame.
@@ -66,7 +137,7 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     const double otsu = cv::threshold(blurred, threshold, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
     cv::threshold(blurred, threshold, std::min(otsu, 110.0) + s.thresholdOffset, 255, cv::THRESH_BINARY_INV);
     cv::morphologyEx(threshold, closed, cv::MORPH_CLOSE, cv::Mat::ones(3, 3, CV_8U), {-1, -1}, s.closing);
-    const cv::Rect inside(pad, pad, gray.cols, gray.rows);
+    const cv::Rect inside(pad, pad, small.cols, small.rows);
     a.threshold = threshold(inside);
     a.closed = closed(inside);
 
@@ -75,19 +146,21 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     if (contours.empty()) return a;
     a.contour = *std::max_element(contours.begin(), contours.end(),
         [](auto& x, auto& y) { return cv::contourArea(x) < cv::contourArea(y); });
-    if (cv::contourArea(a.contour) < 0.02 * gray.total()) return a;
+    if (cv::contourArea(a.contour) < 0.02 * small.total()) return a;
 
-    const auto quad = findQuad(a.contour);
+    auto quad = findQuad(a.contour);
+    for (auto& corner : quad) corner *= scale;
+    for (auto& point : a.contour) point *= scale;
+    quad = refineQuad(gray, quad, 6 * scale);
     const float width = (quad[1].x + quad[2].x - quad[0].x - quad[3].x) / 2;
     const float height = (quad[2].y + quad[3].y - quad[0].y - quad[1].y) / 2;
     if (width < 8 || height < 8) return a;
 
     const int columns = std::max(2, cvRound(width / height * kMelBands));
-    const float right = columns - 1.f, bottom = kMelBands - 1.f;
-    const std::vector<cv::Point2f> flat = {{0, 0}, {right, 0}, {right, bottom}, {0, bottom}};
+    const float right = columns - 0.5f, bottom = kMelBands - 0.5f;  // outer edges, pixel centres being whole numbers
+    const std::vector<cv::Point2f> flat = {{-0.5f, -0.5f}, {right, -0.5f}, {right, bottom}, {-0.5f, bottom}};
     const cv::Mat toFlat = cv::getPerspectiveTransform(quad, flat);
-    cv::Mat image;
-    cv::warpPerspective(gray, image, toFlat, {columns, kMelBands});
+    cv::Mat image = flatten(gray, toFlat, columns, height);
     double low, high;
     cv::minMaxLoc(image, &low, &high);
     if (high - low < 60) return a;  // blank paper
@@ -105,7 +178,7 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     if (cursor < 0 || cursor >= columns) return a;
     a.cursor = cursor;
 
-    std::vector<cv::Point2f> line = {{float(cursor), 0}, {float(cursor), bottom}};
+    std::vector<cv::Point2f> line = {{float(cursor), -0.5f}, {float(cursor), bottom}};
     cv::perspectiveTransform(line, line, toFlat.inv());
     a.cursorTop = line[0];
     a.cursorBottom = line[1];

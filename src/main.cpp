@@ -163,8 +163,8 @@ std::string pickVideo([[maybe_unused]] GLFWwindow* window) {
 }
 
 void drawImage(App& app, ImVec2 area) {
-    const float scale = std::min(area.x / app.image.width, area.y / app.image.height);
-    const ImVec2 size(app.image.width * scale, app.image.height * scale);
+    const float scale = std::min(area.x / app.frame.cols, area.y / app.frame.rows);
+    const ImVec2 size(app.frame.cols * scale, app.frame.rows * scale);
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
     ImGui::SetCursorScreenPos(origin);

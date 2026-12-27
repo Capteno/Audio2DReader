@@ -14,7 +14,7 @@ struct Settings {
 };
 
 struct Analysis {
-    cv::Mat threshold, closed;         // same size as the frame
+    cv::Mat threshold, closed;         // at most 960 pixels wide or high, unlike the coordinates below, which are the frame's
     std::vector<cv::Point> contour;
     std::vector<cv::Point2f> corners;  // top-left, top-right, bottom-right, bottom-left; empty if not found
     cv::Mat sonogram;                  // rectified, kMelBands rows, low frequencies on top

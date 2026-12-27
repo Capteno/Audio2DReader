@@ -42,8 +42,17 @@ int main() {
     const int band = 90;
     const Analysis a = analyse(paper(corners, band), {});
     check(a.corners.size() == 4, "the sonogram is found");
-    for (int i = 0; i < 4; ++i) check(cv::norm(a.corners[i] - corners[i]) < 8, "a corner is in place");
+    for (int i = 0; i < 4; ++i) check(cv::norm(a.corners[i] - corners[i]) < 1.5, "a corner is in place");
     check(a.cursor > 0 && a.cursor < a.sonogram.cols, "the cursor is on the sonogram");
+
+    cv::Mat large;
+    cv::resize(paper(corners, band), large, {}, 2, 2, cv::INTER_CUBIC);
+    const Analysis b = analyse(large, {});
+    check(b.corners.size() == 4 && cv::norm(b.corners[2] - corners[2] * 2) < 3, "a large frame gives the same corners");
+    double brightest;
+    cv::Point at;
+    cv::minMaxLoc(b.sonogram.col(b.cursor), nullptr, &brightest, nullptr, &at);
+    check(std::abs(at.y - band) <= 1, "the line is read at its band");
 
     const Analysis outside = analyse(paper({{20, 120}, {400, 120}, {400, 400}, {20, 400}}, band), {});
     check(outside.corners.size() == 4 && outside.cursor == -1 && outside.mel.empty(), "no sound beside the sonogram");
@@ -52,7 +61,7 @@ int main() {
     const std::vector<cv::Point2f> small = {{300, 150}, {660, 160}, {650, 390}, {290, 380}};
     const Analysis table = analyse(paper(small, band, true), {});
     check(table.corners.size() == 4, "the sonogram is found on a wooden table");
-    for (int i = 0; i < 4; ++i) check(cv::norm(table.corners[i] - small[i]) < 8, "a corner is in place");
+    for (int i = 0; i < 4; ++i) check(cv::norm(table.corners[i] - small[i]) < 1.5, "a corner is in place");
     cv::Mat noSonogram(540, 960, CV_8UC3, kWood);
     noSonogram(cv::Rect(0, 100, 300, 300)) = cv::Scalar::all(230);
     check(analyse(noSonogram, {}).mel.empty(), "no sound on a table with blank paper");
