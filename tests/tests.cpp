@@ -105,4 +105,18 @@ int main() {
     synth.setTarget({}, 0.03);
     synth.render(sound.data(), kSampleRate);
     check(std::abs(sound.back()) < 1e-6, "silence follows");
+
+    // Sound to image to sound. The long silence must not wash the image out.
+    std::vector<float> tone(6 * kSampleRate);
+    for (int i = 2 * kSampleRate; i < 4 * kSampleRate; ++i) tone[i] = float(0.5 * std::sin(2 * CV_PI * 700 * i / kSampleRate));
+    cv::Mat drawn;
+    cv::cvtColor(drawSonogram(tone), drawn, cv::COLOR_GRAY2BGR);
+    const Analysis read = analyse(drawn, {});
+    check(std::abs(read.sonogram.cols - (6 * kSampleRate / Synth::kHop + 1)) <= 5, "an exported sonogram keeps its length");
+    check(cv::countNonZero(read.sonogram.col(read.cursor)) < kMelBands / 4, "a tone stays thin");
+    Synth second;
+    second.setTarget(read.mel, 0.03);
+    second.render(sound.data(), kSampleRate);
+    std::printf("expected 700 Hz, heard %.0f Hz\n", loudestHz(sound));
+    check(std::abs(loudestHz(sound) - 700) < 20, "an exported sound comes back at its pitch");
 }

@@ -7,6 +7,7 @@
 #include "imgui_impl_opengl3.h"
 #include "miniaudio.h"
 #include <GLFW/glfw3.h>
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
 #ifdef _WIN32
@@ -20,9 +21,15 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace {
+
+std::string utf8(const std::filesystem::path& path) {
+    const auto text = path.u8string();
+    return {text.begin(), text.end()};
+}
 
 struct Texture {
     GLuint id = 0;
@@ -71,6 +78,7 @@ struct App {
     Speaker speaker;
     Settings settings;
     std::string name;
+    std::string exported;  // outcome of the last export
 
     double position = 0;  // in frames
     int direction = 0;    // -1 backward, 0 paused, 1 forward
@@ -93,8 +101,7 @@ struct App {
     void open(const std::string& path) {
         video.open(path);
         const auto* bytes = reinterpret_cast<const char8_t*>(path.c_str());
-        const auto file = std::filesystem::path(bytes).filename().u8string();
-        name.assign(file.begin(), file.end());
+        name = utf8(std::filesystem::path(bytes).filename());
         position = 0;
         direction = 1;
         shown = -1;
@@ -145,21 +152,57 @@ struct App {
     }
 };
 
-std::string pickVideo([[maybe_unused]] GLFWwindow* window) {
+std::filesystem::path pickFile([[maybe_unused]] const wchar_t* filter) {
 #ifdef _WIN32
     wchar_t path[MAX_PATH] = {};
     OPENFILENAMEW dialog = {};
     dialog.lStructSize = sizeof dialog;
-    dialog.lpstrFilter = L"Videos\0*.mp4;*.mov;*.avi;*.mkv;*.wmv;*.m4v\0All files\0*.*\0";
+    dialog.lpstrFilter = filter;
     dialog.lpstrFile = path;
     dialog.nMaxFile = MAX_PATH;
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&dialog)) return {};
-    const auto utf8 = std::filesystem::path(path).u8string();
-    return {utf8.begin(), utf8.end()};
+    return path;
 #else
     return {};  // drop a file on the window instead
 #endif
+}
+
+std::vector<float> readSound(const std::filesystem::path& path) {
+    const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 1, kSampleRate);
+    ma_decoder decoder;
+#ifdef _WIN32
+    if (ma_decoder_init_file_w(path.c_str(), &config, &decoder) != MA_SUCCESS) return {};
+#else
+    if (ma_decoder_init_file(path.c_str(), &config, &decoder) != MA_SUCCESS) return {};
+#endif
+    std::vector<float> sound;
+    ma_uint64 count = 0;
+    do {
+        const size_t size = sound.size();
+        sound.resize(size + kSampleRate);
+        ma_decoder_read_pcm_frames(&decoder, sound.data() + size, kSampleRate, &count);
+        sound.resize(size + size_t(count));
+    } while (count);
+    ma_decoder_uninit(&decoder);
+    return sound;
+}
+
+// Writes the image next to the sound. Returns what to tell the user, nothing when they cancel.
+std::string exportSonogram() {
+    const auto source = pickFile(L"Sounds\0*.wav;*.mp3;*.flac\0All files\0*.*\0");
+    if (source.empty()) return {};
+    auto target = source;
+    target.replace_filename(source.stem() += "_sonogram.png");
+    if (std::filesystem::exists(target)) return utf8(target.filename()) + " already exists";
+    const auto sound = readSound(source);
+    if (sound.empty()) return "This sound cannot be read";
+    std::vector<uchar> png;
+    cv::imencode(".png", drawSonogram(sound), png);
+    std::ofstream file(target, std::ios::binary);  // cv::imwrite does not take accents in paths
+    file.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    file.close();
+    return (file ? "Saved " : "Cannot write ") + utf8(target.filename());
 }
 
 void drawImage(App& app, ImVec2 area) {
@@ -230,10 +273,14 @@ void drawTransport(App& app) {
     }
 }
 
-void drawPanel(App& app, GLFWwindow* window) {
+void drawPanel(App& app) {
     if (ImGui::Button("Open video...", ImVec2(-1, 0)))
-        if (const auto path = pickVideo(window); !path.empty()) app.open(path);
+        if (const auto path = pickFile(L"Videos\0*.mp4;*.mov;*.avi;*.mkv;*.wmv;*.m4v\0All files\0*.*\0"); !path.empty())
+            app.open(utf8(path));
     ImGui::TextWrapped("%s", app.name.empty() ? "or drop a file on the window" : app.name.c_str());
+    if (ImGui::Button("Sound to sonogram...", ImVec2(-1, 0))) app.exported = exportSonogram();
+    ImGui::SetItemTooltip("Draws a WAV, MP3 or FLAC file as a PNG image to print and film");
+    if (!app.exported.empty()) ImGui::TextWrapped("%s", app.exported.c_str());
 
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
     ImGui::SeparatorText("Playback");
@@ -286,7 +333,7 @@ void handleKeys(App& app) {
     if (ImGui::IsKeyPressed(ImGuiKey_End)) app.seek(app.video.loaded() - 1);
 }
 
-void drawWindow(App& app, GLFWwindow* window) {
+void drawWindow(App& app) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -314,7 +361,7 @@ void drawWindow(App& app, GLFWwindow* window) {
 
     ImGui::SameLine();
     ImGui::BeginChild("panel");
-    drawPanel(app, window);
+    drawPanel(app);
     ImGui::EndChild();
     ImGui::End();
 }
@@ -348,10 +395,7 @@ int main(int argc, char** argv) {
         });
         ImGui_ImplGlfw_InitForOpenGL(window, true);
         ImGui_ImplOpenGL3_Init();
-        if (argc > 1) {
-            const auto path = std::filesystem::path(argv[1]).u8string();
-            app.open({path.begin(), path.end()});
-        }
+        if (argc > 1) app.open(utf8(argv[1]));
 
         double last = glfwGetTime();
         while (!glfwWindowShouldClose(window)) {
@@ -364,7 +408,7 @@ int main(int argc, char** argv) {
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
             handleKeys(app);
-            drawWindow(app, window);
+            drawWindow(app);
             ImGui::Render();
             int width, height;
             glfwGetFramebufferSize(window, &width, &height);

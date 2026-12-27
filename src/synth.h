@@ -44,3 +44,6 @@ private:
     std::vector<float> overlap_;
     int read_ = kHop;
 };
+
+// Draws a sound sampled at kSampleRate as a sonogram that `analyse` reads with its default settings, on a white margin.
+cv::Mat drawSonogram(const std::vector<float>& sound);

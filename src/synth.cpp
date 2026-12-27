@@ -143,3 +143,40 @@ void Synth::integratePhase() {
         reach(loudest, 0);
     }
 }
+
+cv::Mat drawSonogram(const std::vector<float>& sound) {
+    constexpr int fft = Synth::kFft, hop = Synth::kHop, bins = Synth::kBins;
+    const cv::Mat filters = melFilters();
+    const int columns = int(sound.size() / hop) + 1;
+    cv::Mat mel(kMelBands, columns, CV_64F), frame(1, fft, CV_64F), packed, power(bins, 1, CV_64F);
+    for (int column = 0; column < columns; ++column) {
+        for (int i = 0; i < fft; ++i) {
+            const long long at = (long long)column * hop + i - fft / 2;
+            const double sample = at >= 0 && at < (long long)sound.size() ? sound[at] : 0;
+            frame.at<double>(i) = sample * (0.5 - 0.5 * std::cos(2 * CV_PI * i / fft));
+        }
+        cv::dft(frame, packed);
+        const double* p = packed.ptr<double>();
+        power.at<double>(0) = p[0] * p[0];
+        for (int i = 1; i < bins - 1; ++i) power.at<double>(i) = p[2 * i - 1] * p[2 * i - 1] + p[2 * i] * p[2 * i];
+        power.at<double>(bins - 1) = p[fft - 1] * p[fft - 1];
+        mel.col(column) = filters * power;
+    }
+
+    // Levels are relative to the median. With a lot of silence it is so low that the sound would be all white.
+    const Settings levels;
+    double loudest;
+    cv::minMaxLoc(mel, nullptr, &loudest);
+    std::vector<double> sorted(mel.begin<double>(), mel.end<double>());
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+    const double reference = std::max({sorted[sorted.size() / 2], loudest / std::pow(10, levels.maxDb / 10), 1e-10});
+
+    cv::Mat image(mel.size(), CV_8U);
+    for (int y = 0; y < mel.rows; ++y)
+        for (int x = 0; x < columns; ++x) {
+            const double db = 10 * std::log10(std::max(mel.at<double>(y, x), 1e-10) / reference);
+            image.at<uchar>(y, x) = cv::saturate_cast<uchar>((db - levels.minDb) / (levels.maxDb - levels.minDb) * 255);
+        }
+    cv::copyMakeBorder(image, image, 60, 60, 60, 60, cv::BORDER_CONSTANT, 255);
+    return image;
+}

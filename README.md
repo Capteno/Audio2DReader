@@ -37,6 +37,10 @@ build\Release\Audio2DReader.exe samples\naps.mov
 
 The side panel sets the speed and volume, shows the detection steps, and exposes the detection and noise settings.
 
+## Make a sonogram
+
+**Sound to sonogram...** draws a WAV, MP3 or FLAC file as a PNG image in the expected format, with the white margin the detection needs. The image is saved next to the sound. One second of sound is 86 pixels wide, so short sounds work best. Keep the proportions when printing.
+
 ## Limits
 
 - The sonogram must be black, on white paper. A coloured or wooden table around the paper is fine, a black one is not.
