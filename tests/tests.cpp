@@ -10,13 +10,16 @@ static void check(bool ok, const char* what) {
     if (!ok) std::exit(1);
 }
 
+static const cv::Scalar kWood(40, 95, 185);  // darker than half grey, but not black
+
 // A tilted black sonogram on white paper, with one bright line at `band`.
-static cv::Mat paper(const std::vector<cv::Point2f>& corners, int band) {
+static cv::Mat paper(const std::vector<cv::Point2f>& corners, int band, bool onTable = false) {
     cv::Mat flat(kMelBands, 400, CV_8UC3, cv::Scalar::all(10)), photo;
     cv::line(flat, {0, band}, {399, band}, cv::Scalar::all(250), 3);
     const std::vector<cv::Point2f> from = {{0, 0}, {399, 0}, {399, 255}, {0, 255}};
     cv::warpPerspective(flat, photo, cv::getPerspectiveTransform(from, corners), {960, 540}, cv::INTER_LINEAR,
                         cv::BORDER_CONSTANT, cv::Scalar::all(230));
+    if (onTable) cv::rectangle(photo, {0, 0, 960, 540}, kWood, 120);
     return photo;
 }
 
@@ -45,6 +48,14 @@ int main() {
     const Analysis outside = analyse(paper({{20, 120}, {400, 120}, {400, 400}, {20, 400}}, band), {});
     check(outside.corners.size() == 4 && outside.cursor == -1 && outside.mel.empty(), "no sound beside the sonogram");
     check(analyse(cv::Mat(540, 960, CV_8UC3, cv::Scalar::all(230)), {}).mel.empty(), "no sound on blank paper");
+
+    const std::vector<cv::Point2f> small = {{300, 150}, {660, 160}, {650, 390}, {290, 380}};
+    const Analysis table = analyse(paper(small, band, true), {});
+    check(table.corners.size() == 4, "the sonogram is found on a wooden table");
+    for (int i = 0; i < 4; ++i) check(cv::norm(table.corners[i] - small[i]) < 8, "a corner is in place");
+    cv::Mat noSonogram(540, 960, CV_8UC3, kWood);
+    noSonogram(cv::Rect(0, 100, 300, 300)) = cv::Scalar::all(230);
+    check(analyse(noSonogram, {}).mel.empty(), "no sound on a table with blank paper");
 
     // The same column, read for one second, must be a steady tone at the pitch of its band.
     Synth synth;

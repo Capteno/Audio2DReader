@@ -42,16 +42,22 @@ cv::Mat noiseGate(const cv::Mat& image, const Settings& s) {
 
 Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     Analysis a;
-    cv::Mat gray, padded, blurred;
+    cv::Mat gray, brightest, padded, blurred;
     cv::cvtColor(bgr, gray, cv::COLOR_BGR2GRAY);
+
+    // The brightest channel tells the black sonogram from a coloured table, which looks dark in grey levels.
+    cv::Mat channels[3];
+    cv::split(bgr, channels);
+    brightest = cv::max(cv::max(channels[0], channels[1]), channels[2]);
 
     // A white margin closes the outline when the sonogram runs out of the frame.
     const int pad = 80;
-    cv::copyMakeBorder(gray, padded, pad, pad, pad, pad, cv::BORDER_CONSTANT, 255);
+    cv::copyMakeBorder(brightest, padded, pad, pad, pad, pad, cv::BORDER_CONSTANT, 255);
     cv::GaussianBlur(padded, blurred, {5, 5}, 0);
     cv::Mat threshold, closed;
-    const double otsu = cv::threshold(blurred, threshold, 0, 255, cv::THRESH_BINARY_INV | cv::THRESH_OTSU);
-    if (s.thresholdOffset) cv::threshold(blurred, threshold, otsu + s.thresholdOffset, 255, cv::THRESH_BINARY_INV);
+    // Without a large sonogram in view, Otsu splits the table from the paper: the cap keeps only what is really dark.
+    const double otsu = cv::threshold(blurred, threshold, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
+    cv::threshold(blurred, threshold, std::min(otsu, 110.0) + s.thresholdOffset, 255, cv::THRESH_BINARY_INV);
     cv::morphologyEx(threshold, closed, cv::MORPH_CLOSE, cv::Mat::ones(3, 3, CV_8U), {-1, -1}, s.closing);
     const cv::Rect inside(pad, pad, gray.cols, gray.rows);
     a.threshold = threshold(inside);
@@ -75,9 +81,9 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     const cv::Mat toFlat = cv::getPerspectiveTransform(quad, flat);
     cv::Mat image;
     cv::warpPerspective(gray, image, toFlat, {columns, kMelBands});
-    double darkest, brightest;
-    cv::minMaxLoc(image, &darkest, &brightest);
-    if (brightest - darkest < 60) return a;  // blank paper
+    double low, high;
+    cv::minMaxLoc(image, &low, &high);
+    if (high - low < 60) return a;  // blank paper
     a.corners = quad;
 
     image.convertTo(image, CV_32F);

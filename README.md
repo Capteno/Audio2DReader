@@ -39,6 +39,7 @@ The side panel sets the speed and volume, shows the detection steps, and exposes
 
 ## Limits
 
-- The sonogram must be dark, on a light and plain background. A dark table around the paper is mistaken for it.
+- The sonogram must be black, on white paper. A coloured or wooden table around the paper is fine, a black one is not.
+- It must be roughly upright: turned by more than 45°, it is read along the wrong axis.
 - Expected format: mel sonogram, 22 050 Hz, 1024-point FFT, hop of 256, low frequencies on top.
 - Every frame is kept in memory, so it suits videos of a few minutes at most.
