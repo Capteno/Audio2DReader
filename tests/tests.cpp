@@ -1,0 +1,64 @@
+#include "sonogram.h"
+#include "synth.h"
+#include <opencv2/imgproc.hpp>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+static void check(bool ok, const char* what) {
+    std::printf("%s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) std::exit(1);
+}
+
+// A tilted black sonogram on white paper, with one bright line at `band`.
+static cv::Mat paper(const std::vector<cv::Point2f>& corners, int band) {
+    cv::Mat flat(kMelBands, 400, CV_8UC3, cv::Scalar::all(10)), photo;
+    cv::line(flat, {0, band}, {399, band}, cv::Scalar::all(250), 3);
+    const std::vector<cv::Point2f> from = {{0, 0}, {399, 0}, {399, 255}, {0, 255}};
+    cv::warpPerspective(flat, photo, cv::getPerspectiveTransform(from, corners), {960, 540}, cv::INTER_LINEAR,
+                        cv::BORDER_CONSTANT, cv::Scalar::all(230));
+    return photo;
+}
+
+static double loudestHz(const std::vector<float>& sound) {
+    cv::Mat packed, windowed(1, 8192, CV_32F);
+    for (int i = 0; i < 8192; ++i)
+        windowed.at<float>(i) = sound[sound.size() - 8192 + i] * float(0.5 - 0.5 * std::cos(2 * CV_PI * i / 8192));
+    cv::dft(windowed, packed);
+    int best = 1;
+    double most = 0;
+    for (int k = 1; k < 4096; ++k) {
+        const double power = std::hypot(packed.at<float>(2 * k - 1), packed.at<float>(2 * k));
+        if (power > most) most = power, best = k;
+    }
+    return best * double(kSampleRate) / 8192;
+}
+
+int main() {
+    const std::vector<cv::Point2f> corners = {{210, 120}, {760, 150}, {740, 430}, {200, 400}};
+    const int band = 90;
+    const Analysis a = analyse(paper(corners, band), {});
+    check(a.corners.size() == 4, "the sonogram is found");
+    for (int i = 0; i < 4; ++i) check(cv::norm(a.corners[i] - corners[i]) < 8, "a corner is in place");
+    check(a.cursor > 0 && a.cursor < a.sonogram.cols, "the cursor is on the sonogram");
+
+    const Analysis outside = analyse(paper({{20, 120}, {400, 120}, {400, 400}, {20, 400}}, band), {});
+    check(outside.corners.size() == 4 && outside.cursor == -1 && outside.mel.empty(), "no sound beside the sonogram");
+    check(analyse(cv::Mat(540, 960, CV_8UC3, cv::Scalar::all(230)), {}).mel.empty(), "no sound on blank paper");
+
+    // The same column, read for one second, must be a steady tone at the pitch of its band.
+    Synth synth;
+    std::vector<float> sound(kSampleRate);
+    synth.setTarget(a.mel, 0.03);
+    synth.render(sound.data(), kSampleRate);
+    const double topMel = 15 + std::log(kSampleRate / 2000.0) * 27 / std::log(6.4);
+    const double mel = topMel * (band + 1) / (kMelBands + 1);
+    const double expected = mel < 15 ? mel * 200 / 3 : 1000 * std::exp((mel - 15) * std::log(6.4) / 27);
+    const double heard = loudestHz(sound);
+    std::printf("expected %.0f Hz, heard %.0f Hz\n", expected, heard);
+    check(std::abs(heard - expected) < 0.05 * expected, "the pitch is right");
+
+    synth.setTarget({}, 0.03);
+    synth.render(sound.data(), kSampleRate);
+    check(std::abs(sound.back()) < 1e-6, "silence follows");
+}

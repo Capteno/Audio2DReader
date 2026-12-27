@@ -1,0 +1,44 @@
+# Audio2DReader
+
+Plays a printed sonogram from a video. Film a sonogram by moving a phone over it, open the video, and the sound under the red cursor is rebuilt as the video plays, forward or backward.
+
+![Screenshot](docs/screenshot.png)
+
+This is a C++ rewrite of a Python prototype made during an internship on reading 2D representations of sound with a phone.
+
+## How it works
+
+1. **Find the sonogram.** Otsu threshold, morphological closing, then the largest contour reduced to four corners.
+2. **Flatten it.** A homography turns it into an image of 256 mel bands, low frequencies on top.
+3. **Read a column.** The column under the centre of the frame goes from grey levels to decibels, then from mel bands to STFT bins.
+4. **Rebuild the phase.** A sonogram only holds magnitudes. The phase is recovered in real time with [RT-PGHI](https://ltfat.org/notes/ltfatnote048.pdf), then an inverse STFT gives the sound.
+
+The sound is generated continuously from the current column, so its pitch does not depend on the scanning speed or direction.
+
+## Build
+
+Needs Windows, Visual Studio 2022 or later, CMake 3.24+ and [OpenCV 4](https://opencv.org/releases/) extracted to `C:\opencv` (otherwise pass `-DOpenCV_DIR=...`). GLFW, Dear ImGui and miniaudio are downloaded by CMake.
+
+```
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release
+build\Release\Audio2DReader.exe samples\sonogram.mov
+```
+
+## Controls
+
+| Key | Action |
+|-----|--------|
+| Space | Play / pause |
+| B | Play backward |
+| Left / Right | Previous / next frame |
+| Home / End | Start / end |
+
+The side panel sets the speed and volume, shows the detection steps, and exposes the detection and noise settings.
+
+## Limits
+
+- The sonogram must be dark, on a light and plain background. A dark table around the paper is mistaken for it.
+- Expected format: mel sonogram, 22 050 Hz, 1024-point FFT, hop of 256, low frequencies on top.
+- Every frame is kept in memory, so it suits videos of a few minutes at most.
