@@ -23,7 +23,7 @@ Needs Windows, Visual Studio 2022 or later, CMake 3.24+ and [OpenCV 4](https://o
 cmake -S . -B build
 cmake --build build --config Release
 ctest --test-dir build -C Release
-build\Release\Audio2DReader.exe samples\sonogram.mov
+build\Release\Audio2DReader.exe samples\naps.mov
 ```
 
 ## Controls
