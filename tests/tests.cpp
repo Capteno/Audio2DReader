@@ -1,5 +1,7 @@
+#include "camera.h"
 #include "sonogram.h"
 #include "synth.h"
+#include "video.h"
 #include <opencv2/imgproc.hpp>
 #include <cmath>
 #include <cstdio>
@@ -119,4 +121,39 @@ int main() {
     second.render(sound.data(), kSampleRate);
     std::printf("expected 700 Hz, heard %.0f Hz\n", loudestHz(sound));
     check(std::abs(loudestHz(sound) - 700) < 20, "an exported sound comes back at its pitch");
+
+    // The virtual phone: a steady scan, no overshoot, and a view that the reader measures back.
+    const std::vector<CameraKey> scan = {{0, 0}, {4, 1}};
+    check(std::abs(cameraAt(scan, 1).x - 0.25) < 1e-6 && cameraAt(scan, 9).x == 1, "two keys make a steady scan");
+    const std::vector<CameraKey> stops = {{0, 0}, {1, 0.8f}, {1.5, 0.8f}, {4, 1}};
+    bool ordered = true;
+    for (double t = 0; t < 4; t += 0.01) ordered &= cameraAt(stops, t + 0.01).x >= cameraAt(stops, t).x - 1e-6;
+    check(ordered && std::abs(cameraAt(stops, 1.2).x - 0.8) < 1e-6, "a pause holds still, without going back");
+
+    cv::Mat strokes(kMelBands, 400, CV_8U, cv::Scalar(10));
+    cv::line(strokes, {0, band}, {399, band}, 250, 3);
+    const cv::Size hd(1280, 720);
+    for (const CameraKey& pose : {CameraKey{0, 0.5f, 0.5f, 0.6f}, CameraKey{0, 0.4f, 0.5f, 0.5f, 10, 20, -15}}) {
+        const Analysis seen = analyse(film(strokes, pose, hd), {});
+        std::vector<cv::Point2f> truth = {{-0.5f, -0.5f}, {399.5f, -0.5f}, {399.5f, 255.5f}, {-0.5f, 255.5f}};
+        cv::perspectiveTransform(truth, truth, cameraView(pose, strokes.size(), hd));
+        check(seen.corners.size() == 4, "a filmed sonogram is found");
+        for (int i = 0; i < 4; ++i) check(cv::norm(seen.corners[i] - truth[i]) < 1.5, "a filmed corner is in place");
+        std::printf("the phone points at %.3f, the reader reads %.3f\n", pose.x, (seen.cursor + 0.5) / seen.sonogram.cols);
+        check(std::abs((seen.cursor + 0.5) / seen.sonogram.cols - pose.x) < 0.01, "the reader is where the phone points");
+    }
+
+    const auto file = std::filesystem::temp_directory_path() / std::filesystem::path(u8"audio2dreader_\u00e9t\u00e9.mp4");
+    std::filesystem::remove(file);
+    std::atomic<int> written;
+    check(writeVideo(file, strokes, {{0, 0.2f}, {0.5, 0.8f}}, hd, 30, written), "a video is written");
+    Video video;
+    const auto name = file.u8string();
+    video.open({name.begin(), name.end()});
+    while (!video.finished()) std::this_thread::yield();
+    check(video.loaded() == 16 && std::abs(video.fps() - 30) < 0.1, "it holds every frame");
+    const Analysis last = analyse(video.frame(15), {});
+    check(std::abs(last.cursor - 0.8 * last.sonogram.cols) < 4, "its last frame shows the last key");
+    check(!writeVideo(file, strokes, scan, hd, 30, written), "an existing file is not overwritten");
+    std::filesystem::remove(file);
 }

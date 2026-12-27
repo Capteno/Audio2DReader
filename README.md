@@ -41,6 +41,10 @@ The side panel sets the speed and volume, shows the detection steps, and exposes
 
 **Sound to sonogram...** draws a WAV, MP3 or FLAC file as a PNG image in the expected format, with the white margin the detection needs. The image is saved next to the sound. One second of sound is 86 pixels wide, so short sounds work best. Keep the proportions when printing.
 
+## Film a sonogram without a phone
+
+**Film a sonogram...** makes a video of a sonogram image, or directly of a sound, as if a phone moved over it. It starts with a scan at the original tempo. To change the motion, pick a time on the timeline and frame the view: position, zoom, rotation and tilt are stored together as a key, and the camera moves smoothly between keys. The video is saved as MP4 next to the source.
+
 ## Limits
 
 - The sonogram must be black, on white paper. A coloured or wooden table around the paper is fine, a black one is not.

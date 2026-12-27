@@ -1,3 +1,4 @@
+#include "camera.h"
 #include "sonogram.h"
 #include "synth.h"
 #include "video.h"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -73,12 +75,78 @@ struct Speaker {
 
 enum View { kOriginal, kThreshold, kClosed };
 
+// Films a sonogram with a virtual phone.
+struct Studio {
+    bool open = false;
+    std::filesystem::path source;
+    cv::Mat sonogram;
+    std::vector<CameraKey> keys;
+    double time = 0;
+    bool playing = false;
+    int size = 1, rate = 0;
+    int dragged = -1;  // key being moved on the timeline
+    Texture preview;
+    bool refresh = false;
+
+    std::filesystem::path target;
+    std::atomic<int> written = 0;
+    std::atomic<int> outcome = 0;  // 0 none, 1 writing, 2 saved, 3 failed
+    std::jthread writer;           // last member: joined before the others are destroyed
+
+    cv::Size frame() const { return size ? cv::Size(1920, 1080) : cv::Size(1280, 720); }
+    int fps() const { return rate ? 60 : 30; }
+    double duration() const { return keys.back().time; }
+
+    int keyAt(double when) const {
+        for (size_t i = 0; i < keys.size(); ++i)
+            if (std::abs(keys[i].time - when) < 0.5 / 60) return int(i);
+        return -1;
+    }
+    int addKey() {
+        if (const int found = keyAt(time); found >= 0) return found;
+        const auto next = std::find_if(keys.begin(), keys.end(), [&](auto& key) { return key.time > time; });
+        return int(keys.insert(next, cameraAt(keys, time)) - keys.begin());
+    }
+    // Columns read per second, 1 being the tempo of the original sound.
+    double tempo() const {
+        const double from = std::max(0.0, time - 0.02), to = std::min(duration(), time + 0.02);
+        return (cameraAt(keys, to).x - cameraAt(keys, from).x) / (to - from) * seconds();
+    }
+    double seconds() const { return double(sonogram.cols) / sonogram.rows * kMelBands * Synth::kHop / kSampleRate; }
+
+    void update(double elapsed) {
+        if (playing) {
+            time += elapsed;
+            if (time >= duration()) time = duration(), playing = false;
+            refresh = true;
+        }
+        if (!refresh) return;
+        preview.upload(film(sonogram, cameraAt(keys, time), frame()));
+        refresh = false;
+    }
+
+    void write() {
+        // Never overwrites: name_video.mp4, then name_video2.mp4...
+        for (int n = 1; n == 1 || std::filesystem::exists(target); ++n) {
+            target = source;
+            target.replace_filename(source.stem() += n == 1 ? "_video.mp4" : "_video" + std::to_string(n) + ".mp4");
+        }
+        outcome = 1;
+        written = 0;
+        writer = std::jthread([this, path = target, image = sonogram, motion = keys, area = frame(), rate = fps()](std::stop_token stop) {
+            const bool ok = writeVideo(path, image, motion, area, rate, written, stop);
+            outcome = ok ? 2 : stop.stop_requested() ? 0 : 3;
+        });
+    }
+};
+
 struct App {
     Video video;
+    Studio studio;
     Speaker speaker;
     Settings settings;
     std::string name;
-    std::string exported;  // outcome of the last export
+    std::string message;  // outcome of the last button
 
     double position = 0;  // in frames
     int direction = 0;    // -1 backward, 0 paused, 1 forward
@@ -205,6 +273,35 @@ std::string exportSonogram() {
     return (file ? "Saved " : "Cannot write ") + utf8(target.filename());
 }
 
+// Returns what to tell the user when the file cannot be filmed.
+std::string openStudio(App& app) {
+    const auto source = pickFile(L"Sonograms and sounds\0*.png;*.jpg;*.jpeg;*.bmp;*.wav;*.mp3;*.flac\0All files\0*.*\0");
+    if (source.empty()) return {};
+    std::ifstream file(source, std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
+    cv::Mat image = bytes.empty() ? cv::Mat() : cv::imdecode(bytes, cv::IMREAD_GRAYSCALE);
+    if (image.empty()) {
+        const auto sound = readSound(source);
+        if (sound.empty()) return "This file cannot be read";
+        image = drawSonogram(sound);
+    }
+    const cv::Rect box = cv::boundingRect(image < 128);  // without the white margin
+    if (box.width < 8 || box.height < 8) return "No sonogram in this image";
+    if (box.width > 32000) return "This sonogram is too long";  // limit of cv::warpPerspective
+
+    Studio& studio = app.studio;
+    studio.writer = {};
+    studio.outcome = 0;
+    studio.source = source;
+    studio.sonogram = image(box).clone();
+    studio.keys = {{0, 0}, {std::max(0.1, studio.seconds()), 1}};
+    studio.time = 0;
+    studio.playing = false;
+    studio.refresh = studio.open = true;
+    app.direction = 0;
+    return {};
+}
+
 void drawImage(App& app, ImVec2 area) {
     const float scale = std::min(area.x / app.frame.cols, area.y / app.frame.rows);
     const ImVec2 size(app.frame.cols * scale, app.frame.rows * scale);
@@ -278,9 +375,11 @@ void drawPanel(App& app) {
         if (const auto path = pickFile(L"Videos\0*.mp4;*.mov;*.avi;*.mkv;*.wmv;*.m4v\0All files\0*.*\0"); !path.empty())
             app.open(utf8(path));
     ImGui::TextWrapped("%s", app.name.empty() ? "or drop a file on the window" : app.name.c_str());
-    if (ImGui::Button("Sound to sonogram...", ImVec2(-1, 0))) app.exported = exportSonogram();
+    if (ImGui::Button("Sound to sonogram...", ImVec2(-1, 0))) app.message = exportSonogram();
     ImGui::SetItemTooltip("Draws a WAV, MP3 or FLAC file as a PNG image to print and film");
-    if (!app.exported.empty()) ImGui::TextWrapped("%s", app.exported.c_str());
+    if (ImGui::Button("Film a sonogram...", ImVec2(-1, 0))) app.message = openStudio(app);
+    ImGui::SetItemTooltip("Makes a video of a sonogram image, or of a sound, as if a phone moved over it");
+    if (!app.message.empty()) ImGui::TextWrapped("%s", app.message.c_str());
 
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
     ImGui::SeparatorText("Playback");
@@ -323,8 +422,195 @@ void drawPanel(App& app) {
                         app.analysis.sonogram.cols);
 }
 
+// Changes the view at the current time, which becomes a key.
+void editKey(Studio& studio, const CameraKey& view) {
+    CameraKey& key = studio.keys[studio.addKey()];
+    const double time = key.time;
+    key = view;
+    key.time = time;
+    key.x = std::clamp(key.x, -0.2f, 1.2f);
+    key.y = std::clamp(key.y, -0.5f, 1.5f);
+    key.zoom = std::clamp(key.zoom, 0.1f, 3.f);
+    studio.playing = false;
+    studio.refresh = true;
+}
+
+void drawPreview(Studio& studio, ImVec2 area) {
+    const cv::Size frame = studio.frame();
+    const float scale = std::min(area.x / frame.width, area.y / frame.height);
+    const ImVec2 size(frame.width * scale, frame.height * scale);
+    const ImVec2 cursor = ImGui::GetCursorScreenPos();
+    const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::InvisibleButton("preview", size);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float centre = origin.x + size.x / 2;
+    draw->AddImage(ImTextureID(studio.preview.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
+    draw->AddLine(ImVec2(centre, origin.y), ImVec2(centre, origin.y + size.y), IM_COL32(255, 70, 70, 160), 2);
+
+    const ImGuiIO& io = ImGui::GetIO();
+    CameraKey view = cameraAt(studio.keys, studio.time);
+    if (ImGui::IsItemActive() && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
+        // The paper follows the mouse, whatever its angle.
+        const float angle = float(view.rotation * CV_PI / 180), height = view.zoom * size.y;
+        const float right = io.MouseDelta.x * std::cos(angle) + io.MouseDelta.y * std::sin(angle);
+        const float down = io.MouseDelta.y * std::cos(angle) - io.MouseDelta.x * std::sin(angle);
+        view.x -= right / (height * studio.sonogram.cols / studio.sonogram.rows);
+        view.y -= down / height;
+        editKey(studio, view);
+    }
+    if (ImGui::IsItemHovered() && io.MouseWheel != 0) {
+        view.zoom *= std::pow(1.1f, io.MouseWheel);
+        editKey(studio, view);
+    }
+}
+
+void drawTimeline(Studio& studio) {
+    const float height = ImGui::GetFrameHeight() * 1.5f, radius = height / 4;
+    const float width = ImGui::GetContentRegionAvail().x - 2 * radius;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float left = origin.x + radius, middle = origin.y + height / 2;
+    const auto at = [&](double time) { return left + float(time / studio.duration()) * width; };
+    ImGui::InvisibleButton("timeline", ImVec2(width + 2 * radius, height));
+    ImGui::SetItemTooltip("Click to move in time, drag a key to change when it happens");
+
+    const float mouse = ImGui::GetIO().MousePos.x;
+    const double when = std::clamp((mouse - left) / width, 0.f, 1.f) * studio.duration();
+    if (ImGui::IsItemActivated()) {
+        studio.playing = false;
+        studio.dragged = -1;
+        for (size_t i = 0; i < studio.keys.size(); ++i)
+            if (std::abs(at(studio.keys[i].time) - mouse) <= radius) studio.dragged = int(i);
+        if (studio.dragged >= 0) studio.time = studio.keys[studio.dragged].time;
+        studio.refresh = true;
+    }
+    if (ImGui::IsItemActive() && studio.dragged < 0) {
+        studio.time = when;
+        studio.refresh = true;
+    }
+    // The first and last keys hold the ends of the video.
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0) && studio.dragged > 0 && studio.dragged + 1 < int(studio.keys.size())) {
+        const double before = studio.keys[studio.dragged - 1].time, after = studio.keys[studio.dragged + 1].time;
+        const double gap = std::min(0.05, (after - before) / 4);
+        studio.time = studio.keys[studio.dragged].time = std::clamp(when, before + gap, after - gap);
+        studio.refresh = true;
+    }
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(ImVec2(left, middle - 2), ImVec2(left + width, middle + 2), ImGui::GetColorU32(ImGuiCol_FrameBgHovered));
+    draw->AddLine(ImVec2(at(studio.time), origin.y), ImVec2(at(studio.time), origin.y + height), IM_COL32(255, 70, 70, 255), 2);
+    const int current = studio.keyAt(studio.time);
+    for (size_t i = 0; i < studio.keys.size(); ++i)
+        draw->AddNgonFilled(ImVec2(at(studio.keys[i].time), middle), radius,
+                            int(i) == current ? IM_COL32(255, 200, 60, 255) : IM_COL32(66, 150, 250, 255), 4);
+}
+
+void drawStudioTransport(Studio& studio) {
+    drawTimeline(studio);
+    const auto jump = [&](double time) {
+        studio.time = time;
+        studio.playing = false;
+        studio.refresh = true;
+    };
+    const int current = studio.keyAt(studio.time);
+    if (ImGui::Button(studio.playing ? "Pause" : "Play", ImVec2(ImGui::GetFontSize() * 4, 0)) ||
+        (ImGui::IsKeyPressed(ImGuiKey_Space, false) && !ImGui::GetIO().WantTextInput)) {
+        if (!studio.playing && studio.time >= studio.duration()) studio.time = 0;
+        studio.playing = !studio.playing;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Previous key"))
+        for (size_t i = studio.keys.size(); i-- > 0;)
+            if (studio.keys[i].time < studio.time - 0.01) {
+                jump(studio.keys[i].time);
+                break;
+            }
+    ImGui::SameLine();
+    if (ImGui::Button("Next key"))
+        for (const auto& key : studio.keys)
+            if (key.time > studio.time + 0.01) {
+                jump(key.time);
+                break;
+            }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(current >= 0);
+    if (ImGui::Button("Add key")) studio.addKey();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(current <= 0 || current + 1 == int(studio.keys.size()));
+    if (ImGui::Button("Delete key")) {
+        studio.keys.erase(studio.keys.begin() + current);
+        studio.refresh = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::Text("%.2f / %.2f s   tempo x %.2f", studio.time, studio.duration(), studio.tempo());
+}
+
+void drawStudioPanel(App& app) {
+    Studio& studio = app.studio;
+    if (ImGui::Button("Back to the player", ImVec2(-1, 0))) studio.open = studio.playing = false;
+    ImGui::TextWrapped("%s", utf8(studio.source.filename()).c_str());
+
+    ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
+    ImGui::SeparatorText("Video");
+    float duration = float(studio.duration());
+    if (ImGui::InputFloat("Duration", &duration, 0.5f, 0, "%.2f s", ImGuiInputTextFlags_EnterReturnsTrue)) {
+        const double stretch = std::clamp(duration, 0.1f * studio.keys.size(), 600.f) / studio.duration();
+        for (auto& key : studio.keys) key.time *= stretch;
+        studio.time *= stretch;
+        studio.refresh = true;
+    }
+    if (ImGui::Button("Original tempo")) {
+        const double stretch = std::max(0.1 * studio.keys.size(), studio.seconds()) / studio.duration();
+        for (auto& key : studio.keys) key.time *= stretch;
+        studio.time *= stretch;
+        studio.refresh = true;
+    }
+    ImGui::SetItemTooltip("Sets the duration to the one of the sound");
+    studio.refresh |= ImGui::Combo("Size", &studio.size, "1280 x 720\0" "1920 x 1080\0");
+    ImGui::Combo("Rate", &studio.rate, "30 fps\0" "60 fps\0");
+
+    ImGui::SeparatorText(studio.keyAt(studio.time) >= 0 ? "View of this key" : "View (a change adds a key)");
+    CameraKey view = cameraAt(studio.keys, studio.time);
+    float x = view.x * 100, y = view.y * 100, zoom = view.zoom * 100;
+    constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+    bool changed = ImGui::SliderFloat("Position X", &x, -20, 120, "%.1f %%", clamp);
+    changed |= ImGui::SliderFloat("Position Y", &y, -50, 150, "%.1f %%", clamp);
+    changed |= ImGui::SliderFloat("Zoom", &zoom, 10, 300, "%.0f %%", clamp | ImGuiSliderFlags_Logarithmic);
+    ImGui::SetItemTooltip("Height of the sonogram in the frame");
+    changed |= ImGui::SliderFloat("Rotation", &view.rotation, -90, 90, "%.1f deg", clamp);
+    changed |= ImGui::SliderFloat("Tilt X", &view.tiltX, -kMaxTilt, kMaxTilt, "%.1f deg", clamp);
+    changed |= ImGui::SliderFloat("Tilt Y", &view.tiltY, -kMaxTilt, kMaxTilt, "%.1f deg", clamp);
+    if (changed) {
+        view.x = x / 100;
+        view.y = y / 100;
+        view.zoom = zoom / 100;
+        editKey(studio, view);
+    }
+    ImGui::PopItemWidth();
+    ImGui::TextDisabled("Drag the image to move, scroll to zoom");
+
+    ImGui::SeparatorText("Export");
+    const int outcome = studio.outcome;
+    if (outcome == 1) {
+        ImGui::ProgressBar(float(studio.written / (std::lround(studio.duration() * studio.fps()) + 1.0)), ImVec2(-1, 0));
+        if (ImGui::Button("Cancel", ImVec2(-1, 0))) studio.writer.request_stop();
+    } else if (ImGui::Button("Write the video", ImVec2(-1, 0))) {
+        studio.write();
+    }
+    if (outcome == 3) ImGui::TextWrapped("The video could not be written");
+    if (outcome == 2) {
+        ImGui::TextWrapped("Saved %s", utf8(studio.target.filename()).c_str());
+        if (ImGui::Button("Open it in the player", ImVec2(-1, 0))) {
+            studio.open = studio.playing = false;
+            app.open(utf8(studio.target));
+        }
+    }
+}
+
 void handleKeys(App& app) {
-    if (ImGui::GetIO().WantTextInput) return;
+    if (ImGui::GetIO().WantTextInput || app.studio.open) return;
     if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) app.play(app.direction ? app.direction : 1);
     if (ImGui::IsKeyPressed(ImGuiKey_B, false)) app.play(-1);
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) app.step(-1);
@@ -344,24 +630,29 @@ void drawWindow(App& app) {
     const float width = ImGui::GetContentRegionAvail().x - panel - gap;
 
     ImGui::BeginChild("player", ImVec2(width, 0));
-    const float transport = 2 * ImGui::GetFrameHeightWithSpacing();
-    const float strip = ImGui::GetContentRegionAvail().y * 0.25f;
+    const float transport = (app.studio.open ? 2.5f : 2) * ImGui::GetFrameHeightWithSpacing();
+    const float strip = app.studio.open ? ImGui::GetFrameHeight() / 2 : ImGui::GetContentRegionAvail().y * 0.25f;
     ImGui::BeginChild("image", ImVec2(0, -transport - strip - gap), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-    if (!app.frame.empty()) drawImage(app, ImGui::GetContentRegionAvail());
+    if (app.studio.open) drawPreview(app.studio, ImGui::GetContentRegionAvail());
+    else if (!app.frame.empty()) drawImage(app, ImGui::GetContentRegionAvail());
     else if (app.name.empty()) ImGui::TextDisabled("Open a video of a sonogram to start");
     else if (app.video.finished()) ImGui::Text("This video cannot be read");
     ImGui::EndChild();
     ImGui::BeginChild("sonogram", ImVec2(0, strip), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-    if (!app.frame.empty()) drawSonogram(app, ImGui::GetContentRegionAvail());
+    if (!app.studio.open && !app.frame.empty()) drawSonogram(app, ImGui::GetContentRegionAvail());
     ImGui::EndChild();
-    ImGui::BeginDisabled(app.frame.empty());
-    drawTransport(app);
-    ImGui::EndDisabled();
+    if (app.studio.open) {
+        drawStudioTransport(app.studio);
+    } else {
+        ImGui::BeginDisabled(app.frame.empty());
+        drawTransport(app);
+        ImGui::EndDisabled();
+    }
     ImGui::EndChild();
 
     ImGui::SameLine();
     ImGui::BeginChild("panel");
-    drawPanel(app);
+    app.studio.open ? drawStudioPanel(app) : drawPanel(app);
     ImGui::EndChild();
     ImGui::End();
 }
@@ -391,7 +682,9 @@ int main(int argc, char** argv) {
         App app;
         glfwSetWindowUserPointer(window, &app);
         glfwSetDropCallback(window, [](GLFWwindow* target, int, const char** paths) {
-            static_cast<App*>(glfwGetWindowUserPointer(target))->open(paths[0]);
+            App& app = *static_cast<App*>(glfwGetWindowUserPointer(target));
+            app.studio.open = false;
+            app.open(paths[0]);
         });
         ImGui_ImplGlfw_InitForOpenGL(window, true);
         ImGui_ImplOpenGL3_Init();
@@ -401,7 +694,7 @@ int main(int argc, char** argv) {
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
             const double now = glfwGetTime();
-            app.update(now - last);
+            app.studio.open ? app.studio.update(now - last) : app.update(now - last);
             last = now;
 
             ImGui_ImplOpenGL3_NewFrame();
