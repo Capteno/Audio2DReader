@@ -66,6 +66,21 @@ int main() {
     noSonogram(cv::Rect(0, 100, 300, 300)) = cv::Scalar::all(230);
     check(analyse(noSonogram, {}).mel.empty(), "no sound on a table with blank paper");
 
+    // The frame cuts a tilted sonogram on both sides, and white strokes open a notch in its top right corner.
+    const cv::Point2f row(std::cos(0.07f), std::sin(0.07f)), column(-row.y, row.x), middle(480, 270);
+    const auto place = [&](float x, float y) { return middle + row * x + column * y; };
+    cv::Mat cutFrame = paper({place(-700, -120), place(700, -120), place(700, 120), place(-700, 120)}, band);
+    const std::vector<cv::Point> notch = {place(420, -130), place(500, -130), place(500, -95), place(420, -95)};
+    cv::fillConvexPoly(cutFrame, notch, cv::Scalar::all(230));
+    const Analysis cut = analyse(cutFrame, {});
+    check(cut.corners.size() == 4, "a sonogram cut by the frame is found");
+    for (int i = 0; i < 4; ++i)
+        check(std::abs((cut.corners[i] - middle).dot(column) - (i < 2 ? -120 : 120)) < 1.5, "a notch does not move the corners");
+    for (int i = 0; i < 2; ++i) {
+        const cv::Point2f side = cut.corners[3 - i] - cut.corners[i];
+        check(std::abs(side.dot(row)) < 0.02 * cv::norm(side), "a cut side follows a column");
+    }
+
     // A grey bar under the cursor must stay solid, not be reduced to its edges.
     cv::Mat bar(540, 960, CV_8UC3, cv::Scalar::all(230));
     bar(cv::Rect(280, 170, 400, 200)) = cv::Scalar::all(30);

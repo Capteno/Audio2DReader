@@ -5,6 +5,37 @@
 
 namespace {
 
+constexpr int kPoints = 80;  // per side
+
+// Fits the line that most points agree on, trying every pair. Returns the number of points that agree.
+int fitSide(const std::vector<cv::Point2f>& points, float tolerance, cv::Vec4f& side) {
+    std::vector<cv::Point2f> best, votes;
+    for (size_t i = 0; i < points.size(); ++i)
+        for (size_t j = i + 1; j < points.size(); ++j) {
+            const cv::Point2f along = points[j] - points[i];
+            const float reach = tolerance * float(cv::norm(along));
+            votes.clear();
+            for (const auto& point : points)
+                if (std::abs(along.cross(point - points[i])) < reach) votes.push_back(point);
+            if (votes.size() > best.size()) best.swap(votes);
+        }
+    if (best.size() >= 2) cv::fitLine(best, side, cv::DIST_L2, 0, 0.01, 0.01);
+    return int(best.size());
+}
+
+// Corners where the top, right, bottom and left sides meet, empty when two of them do not.
+std::vector<cv::Point2f> intersect(const cv::Vec4f (&sides)[4]) {
+    std::vector<cv::Point2f> quad(4);
+    for (int i = 0; i < 4; ++i) {
+        const cv::Vec4f a = sides[(i + 3) % 4], b = sides[i];
+        const float cross = a[0] * b[1] - a[1] * b[0];
+        if (std::abs(cross) < 0.1f) return {};
+        const float t = ((b[2] - a[2]) * b[1] - (b[3] - a[3]) * b[0]) / cross;
+        quad[i] = {a[2] + t * a[0], a[3] + t * a[1]};
+    }
+    return quad;
+}
+
 std::vector<cv::Point2f> findQuad(const std::vector<cv::Point>& contour) {
     std::vector<cv::Point2f> quad;
     const double length = cv::arcLength(contour, true);
@@ -25,9 +56,50 @@ std::vector<cv::Point2f> findQuad(const std::vector<cv::Point>& contour) {
     return quad;
 }
 
-// Fits each side to the strongest dark-to-light step within `reach` pixels, then intersects the sides.
+// Refits each side to the outermost points of the contour, so that a notch or a spur does not move the corners.
+std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point>& contour, cv::Size frame,
+                                        const std::vector<cv::Point2f>& quad) {
+    const cv::Rect box = cv::boundingRect(contour);
+    std::vector<int> top(box.width, frame.height), bottom(box.width, -1), left(box.height, frame.width), right(box.height, -1);
+    for (const auto& point : contour) {
+        const int x = point.x - box.x, y = point.y - box.y;
+        top[x] = std::min(top[x], point.y);
+        bottom[x] = std::max(bottom[x], point.y);
+        left[y] = std::min(left[y], point.x);
+        right[y] = std::max(right[y], point.x);
+    }
+
+    cv::Vec4f sides[4];  // direction, point
+    bool cut[4] = {};
+    for (int side = 0; side < 4; ++side) {
+        const bool across = side % 2 == 0;
+        const auto& outermost = side == 0 ? top : side == 1 ? right : side == 2 ? bottom : left;
+        const int last = (across ? frame.height : frame.width) - 1;
+        std::vector<cv::Point2f> points;
+        for (int i = 0; i < kPoints; ++i) {
+            const int at = int((i + 0.5f) * outermost.size() / kPoints), value = outermost[at];
+            if (value <= 3 || value >= last - 3) continue;  // the edge of the frame, not of the sonogram
+            points.push_back(across ? cv::Point2f(float(box.x + at), float(value)) : cv::Point2f(float(value), float(box.y + at)));
+        }
+        if (fitSide(points, 1.5f, sides[side]) >= kPoints / 2) continue;
+        cut[side] = points.size() < kPoints / 2;
+        const cv::Point2f from = quad[side], along = quad[(side + 1) % 4] - from;
+        sides[side] = {along.x, along.y, from.x, from.y};
+    }
+
+    // The frame cuts the sonogram along a column, which is square to the top and the bottom.
+    const cv::Point2f a(sides[0][0], sides[0][1]), b(sides[2][0], sides[2][1]);
+    const cv::Point2f row = a / (cv::norm(a) * (a.x < 0 ? -1 : 1)) + b / (cv::norm(b) * (b.x < 0 ? -1 : 1));
+    const float middle = box.y + box.height / 2.f;
+    if (cut[1]) sides[1] = {-row.y, row.x, frame.width - 1.f, middle};
+    if (cut[3]) sides[3] = {-row.y, row.x, 0, middle};
+
+    const auto straight = intersect(sides);
+    return straight.empty() || !cv::isContourConvex(straight) ? quad : straight;
+}
+
+// Moves each side to the strongest dark-to-light step within `reach` pixels.
 std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::Point2f>& quad, float reach) {
-    constexpr int kPoints = 80;
     constexpr float kStep = 0.5f;
     const int depth = int(2 * reach / kStep) + 1;
     const cv::Point2f centre = (quad[0] + quad[1] + quad[2] + quad[3]) / 4;
@@ -63,18 +135,14 @@ std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::P
             const float peak = (s[-1] - s[1]) / (2 * (s[-1] - 2 * s[0] + s[1]) - 1e-6f);
             edge.push_back(from + along * (0.05f + 0.9f * i / (kPoints - 1)) + outward * ((at.x + peak) * kStep - reach));
         }
-        if (edge.size() >= kPoints / 3) cv::fitLine(edge, sides[side], cv::DIST_HUBER, 0, 0.01, 0.01);
+        const cv::Vec4f rough = sides[side];
+        if (fitSide(edge, reach / 4, sides[side]) < kPoints / 3) sides[side] = rough;
     }
 
-    std::vector<cv::Point2f> refined(4);
-    for (int i = 0; i < 4; ++i) {
-        const cv::Vec4f a = sides[(i + 3) % 4], b = sides[i];
-        const float cross = a[0] * b[1] - a[1] * b[0];
-        if (std::abs(cross) < 0.1f) return quad;
-        const float t = ((b[2] - a[2]) * b[1] - (b[3] - a[3]) * b[0]) / cross;
-        refined[i] = {a[2] + t * a[0], a[3] + t * a[1]};
+    const auto refined = intersect(sides);
+    if (refined.empty()) return quad;
+    for (int i = 0; i < 4; ++i)
         if (cv::norm(refined[i] - quad[i]) > 3 * reach) return quad;
-    }
     return refined;
 }
 
@@ -142,13 +210,13 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     a.closed = closed(inside);
 
     std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(closed, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE, {-pad, -pad});
+    cv::findContours(closed, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE, {-pad, -pad});
     if (contours.empty()) return a;
     a.contour = *std::max_element(contours.begin(), contours.end(),
         [](auto& x, auto& y) { return cv::contourArea(x) < cv::contourArea(y); });
     if (cv::contourArea(a.contour) < 0.02 * small.total()) return a;
 
-    auto quad = findQuad(a.contour);
+    auto quad = straightenQuad(a.contour, small.size(), findQuad(a.contour));
     for (auto& corner : quad) corner *= scale;
     for (auto& point : a.contour) point *= scale;
     quad = refineQuad(gray, quad, 6 * scale);
