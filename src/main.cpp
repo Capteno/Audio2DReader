@@ -358,7 +358,7 @@ void drawTransport(App& app) {
     const int last = std::max(0, app.video.total() - 1);
     int index = std::max(0, app.shown);
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::SliderInt("##position", &index, 0, last, "")) app.seek(index);
+    if (ImGui::SliderInt("##position", &index, 0, last, "", ImGuiSliderFlags_NoInput)) app.seek(index);
 
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%.2f / %.2f s", index / app.video.fps(), last / app.video.fps());
@@ -447,6 +447,7 @@ void drawPanel(App& app) {
         app.refresh = true;
     }
     ImGui::PopItemWidth();
+    ImGui::TextDisabled("Double-click a slider to type a value");
 
     ImGui::SeparatorText("Spectrum at the cursor");
     auto spectrum = app.speaker.synth.magnitude();
@@ -590,8 +591,8 @@ void drawStudioPanel(App& app) {
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
     ImGui::SeparatorText("Video");
     float duration = float(studio.duration());
-    if (ImGui::InputFloat("Duration", &duration, 0.5f, 0, "%.2f s", ImGuiInputTextFlags_EnterReturnsTrue)) {
-        const double stretch = std::clamp(duration, 0.1f * studio.keys.size(), 600.f) / studio.duration();
+    if (ImGui::DragFloat("Duration", &duration, 0.02f, 0.1f * studio.keys.size(), 600, "%.2f s", ImGuiSliderFlags_AlwaysClamp)) {
+        const double stretch = duration / studio.duration();
         for (auto& key : studio.keys) key.time *= stretch;
         studio.time *= stretch;
         studio.refresh = true;
@@ -624,6 +625,7 @@ void drawStudioPanel(App& app) {
         editKey(studio, view);
     }
     ImGui::PopItemWidth();
+    ImGui::TextDisabled("Double-click a slider to type a value");
     ImGui::TextDisabled("Drag the image to move, scroll to zoom");
 
     ImGui::SeparatorText("Export");
@@ -736,7 +738,12 @@ int main(int argc, char** argv) {
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
             handleKeys(app);
+            // ImGui types into a slider on Ctrl+click: a double click does the same.
+            bool& ctrl = ImGui::GetIO().KeyCtrl;
+            const bool held = ctrl;
+            ctrl |= ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             drawWindow(app);
+            ctrl = held;
             ImGui::Render();
             int width, height;
             glfwGetFramebufferSize(window, &width, &height);
