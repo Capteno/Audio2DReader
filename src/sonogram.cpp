@@ -36,21 +36,104 @@ std::vector<cv::Point2f> intersect(const cv::Vec4f (&sides)[4]) {
     return quad;
 }
 
+// In units of the focal length, points of the frame are rays from the lens, and lines are planes through it.
+struct Lens {
+    cv::Point2f centre;
+    float focal;
+
+    explicit Lens(cv::Size frame)
+        : centre((frame.width - 1) / 2.f, (frame.height - 1) / 2.f), focal(kFocal * float(std::max(frame.width, frame.height))) {}
+    cv::Point3f ray(cv::Point2f point) const { return {(point.x - centre.x) / focal, (point.y - centre.y) / focal, 1}; }
+    cv::Point3f plane(const cv::Vec4f& side) const { return ray({side[2], side[3]}).cross({side[0], side[1], 0}); }
+    // From `point` towards the place where all columns meet, which may be at infinity.
+    cv::Point2f towards(const cv::Point3f& columns, cv::Point2f point) const {
+        const cv::Point3f along = columns - ray(point) * columns.z;
+        return cv::Point2f(along.x, along.y) / std::max(1e-9f, std::hypot(along.x, along.y));
+    }
+};
+
+void turnSide(cv::Vec4f& side, const Lens& lens, const cv::Point3f& columns) {
+    const cv::Point2f along = lens.towards(columns, {side[2], side[3]});
+    side = {along.x, along.y, side[2], side[3]};
+}
+
 // Turns the left or right side that is out of view towards the point where all columns meet, given by the three other sides.
 void completeSide(cv::Vec4f (&sides)[4], int missing, cv::Size frame) {
-    // In units of the focal length, points are rays from the lens.
-    const float focal = kFocal * std::max(frame.width, frame.height);
-    const auto ray = [&](const cv::Vec4f& side) {
-        return cv::Point3f((side[2] - (frame.width - 1) / 2.f) / focal, (side[3] - (frame.height - 1) / 2.f) / focal, 1);
+    const Lens lens(frame);
+    const cv::Point3f rows = lens.plane(sides[0]).cross(lens.plane(sides[2]));
+    turnSide(sides[missing], lens, lens.plane(sides[4 - missing]).cross(rows));  // square to the rows on the paper
+}
+
+// With both sides out of view, the top and the bottom leave one unknown: how far the phone leans up or down.
+// The right lean is the one that lines up the strokes of the sonogram, so that its columns differ most from each other.
+void uprightSides(const cv::Mat& gray, cv::Vec4f (&sides)[4]) {
+    constexpr int kLean = 40, kStep = 2;  // degrees
+    const Lens lens(gray.size());
+    cv::Point3f rows = lens.plane(sides[0]).cross(lens.plane(sides[2]));
+    rows /= float(cv::norm(rows));
+    cv::Point3f level = rows.cross(cv::Point3f(0, 0, 1));
+    level /= float(cv::norm(level));
+    const cv::Point3f away = rows.cross(level);
+    const auto columnsAt = [&](float lean) {
+        const float angle = lean * float(CV_PI / 180);
+        return level * std::cos(angle) + away * std::sin(angle);
     };
-    const auto plane = [&](const cv::Vec4f& side) { return ray(side).cross({side[0], side[1], 0}); };
-    const cv::Point3f rows = plane(sides[0]).cross(plane(sides[2]));
-    const cv::Point3f columns = plane(sides[4 - missing]).cross(rows);  // square to the rows on the paper
-    const cv::Point3f along = columns - ray(sides[missing]) * columns.z;
-    const float length = std::hypot(along.x, along.y);
-    if (length == 0) return;
-    sides[missing][0] = along.x / length;
-    sides[missing][1] = along.y / length;
+
+    const float scale = std::max(gray.cols, gray.rows) / 480.f;
+    cv::Mat small;
+    cv::resize(gray, small, {cvRound(gray.cols / scale), cvRound(gray.rows / scale)}, 0, 0, cv::INTER_AREA);
+    const cv::Point2f left(sides[3][2], sides[3][3]), right(sides[1][2], sides[1][3]);
+    const auto contrast = [&](float lean) {
+        const cv::Point3f columns = columnsAt(lean);
+        double sum = 0, last = -1;
+        int count = 0;
+        for (int i = 0; i < small.cols; ++i) {
+            const cv::Point2f middle = left + (right - left) * (i / (small.cols - 1.f)), along = lens.towards(columns, middle);
+            const auto reach = [&](const cv::Vec4f& side) {
+                const cv::Point2f direction(side[0], side[1]);
+                return float(direction.cross(cv::Point2f(side[2], side[3]) - middle) / direction.cross(along));
+            };
+            const float top = reach(sides[0]), bottom = reach(sides[2]);
+            const cv::Point2f from = (middle + along * (top + 0.05f * (bottom - top))) / scale;
+            const cv::Point2f to = (middle + along * (top + 0.95f * (bottom - top))) / scale;
+            // A column that leaves the frame loses its low notes, which would pass for a stroke.
+            const cv::Rect2f inside(0, 0, small.cols - 1.f, small.rows - 1.f);
+            double mean = -1;
+            if (inside.contains(from) && inside.contains(to)) {
+                // Every pixel counts: skipping some would turn held notes into strokes.
+                const int length = std::max(1, int(cv::norm(to - from)));
+                float total = 0;
+                for (int j = 0; j < length; ++j) {
+                    const cv::Point2f at = from + (to - from) * (float(j) / length);
+                    const int x = int(at.x), y = int(at.y);
+                    const float u = at.x - x, v = at.y - y;
+                    const uchar *above = small.ptr(y) + x, *below = small.ptr(y + 1) + x;
+                    total += (1 - v) * ((1 - u) * above[0] + u * above[1]) + v * ((1 - u) * below[0] + u * below[1]);
+                }
+                mean = total / length;
+            }
+            if (mean >= 0 && last >= 0) {
+                sum += (mean - last) * (mean - last);
+                ++count;
+            }
+            last = mean;
+        }
+        return count > small.cols / 4 ? sum / count : 0;
+    };
+
+    std::vector<double> scores(2 * kLean / kStep + 1);
+    cv::parallel_for_({0, int(scores.size())}, [&](const cv::Range& range) {
+        for (int i = range.start; i < range.end; ++i) scores[i] = contrast(float(i * kStep - kLean));
+    });
+    const int best = int(std::max_element(scores.begin(), scores.end()) - scores.begin());
+    float lean = 0;
+    if (best > 0 && best + 1 < int(scores.size())) {
+        const double before = scores[best - 1], peak = scores[best], after = scores[best + 1];
+        std::nth_element(scores.begin(), scores.begin() + scores.size() / 2, scores.end());
+        if (peak > 1.6 * scores[scores.size() / 2])  // otherwise there are no clear strokes to line up
+            lean = kStep * float(best + (before - after) / (2 * (before - 2 * peak + after) - 1e-9)) - kLean;
+    }
+    for (int side : {1, 3}) turnSide(sides[side], lens, columnsAt(lean));
 }
 
 std::vector<cv::Point2f> findQuad(const std::vector<cv::Point>& contour) {
@@ -108,9 +191,11 @@ std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point>& contour, c
     // The frame cuts the sonogram along a column, roughly square to the top and the bottom.
     const cv::Point2f a(sides[0][0], sides[0][1]), b(sides[2][0], sides[2][1]);
     const cv::Point2f row = a / (cv::norm(a) * (a.x < 0 ? -1 : 1)) + b / (cv::norm(b) * (b.x < 0 ? -1 : 1));
-    const float middle = box.y + box.height / 2.f;
-    if (cut[1]) sides[1] = {-row.y, row.x, frame.width - 1.f, middle};
-    if (cut[3]) sides[3] = {-row.y, row.x, 0, middle};
+    const auto middle = [&](float x) {
+        return (sides[0][3] + (x - sides[0][2]) * a.y / a.x + sides[2][3] + (x - sides[2][2]) * b.y / b.x) / 2;
+    };
+    if (cut[1]) sides[1] = {-row.y, row.x, frame.width - 1.f, middle(frame.width - 1.f)};
+    if (cut[3]) sides[3] = {-row.y, row.x, 0, middle(0)};
     if (cut[1] && fitted[3]) completeSide(sides, 1, frame);
     if (cut[3] && fitted[1]) completeSide(sides, 3, frame);
 
@@ -125,7 +210,7 @@ std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::P
     const cv::Point2f centre = (quad[0] + quad[1] + quad[2] + quad[3]) / 4;
 
     cv::Vec4f sides[4];  // direction, point
-    bool found[4] = {};
+    bool found[4] = {}, cut[4] = {};
     for (int side = 0; side < 4; ++side) {
         const cv::Point2f from = quad[side], along = quad[(side + 1) % 4] - from, middle = from + along / 2;
         const cv::Point2f direction = along / float(cv::norm(along));
@@ -135,7 +220,8 @@ std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::P
 
         // The sonogram runs out of the frame here: there is no edge to find.
         const cv::Point2f beyond = middle + outward * reach;
-        if (!cv::Rect2f(0, 0, gray.cols - 1.f, gray.rows - 1.f).contains(beyond)) continue;
+        cut[side] = !cv::Rect2f(0, 0, gray.cols - 1.f, gray.rows - 1.f).contains(beyond);
+        if (cut[side]) continue;
 
         cv::Mat map(kPoints, depth, CV_32FC2), profiles, steps;
         for (int i = 0; i < kPoints; ++i)
@@ -166,7 +252,10 @@ std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::P
     if (refined.empty()) return quad;
     for (int i = 0; i < 4; ++i)
         if (cv::norm(refined[i] - quad[i]) > 3 * reach) return quad;
-    return refined;
+    if (!found[0] || !found[2] || !cut[1] || !cut[3]) return refined;
+    uprightSides(gray, sides);
+    const auto upright = intersect(sides);
+    return upright.empty() || !cv::isContourConvex(upright) ? refined : upright;
 }
 
 // Reads the quad as an image of one pixel per band and column.

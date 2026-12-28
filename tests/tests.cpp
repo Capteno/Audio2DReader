@@ -144,6 +144,16 @@ int main() {
         std::printf("the phone points at %.3f, the reader reads %.3f\n", pose.x, (seen.cursor + 0.5) / seen.sonogram.cols);
         check(std::abs((seen.cursor + 0.5) / seen.sonogram.cols - pose.x) < 0.01, "the reader is where the phone points");
     }
+    cv::Mat beats(kMelBands, 1200, CV_8U, cv::Scalar(10));
+    for (int x = 20; x < beats.cols; x += 30 + x % 50) cv::line(beats, {x, 0}, {x, kMelBands - 1}, 200, 2);
+    for (const float tilt : {-15.f, 15.f}) {
+        const CameraKey pose{0, 0.5f, 0.5f, 0.75f, 3, tilt, 15};
+        const Analysis seen = analyse(film(beats, pose, hd), {});
+        check(seen.cursor >= 0, "a sonogram cut on both sides is read");
+        std::vector<cv::Point2f> column = {seen.cursorTop, seen.cursorBottom};
+        cv::perspectiveTransform(column, column, cameraView(pose, beats.size(), hd).inv());
+        check(std::abs(column[0].x - column[1].x) < 2, "its strokes stand upright");
+    }
     for (const float x : {0.2f, 0.8f}) {
         const CameraKey pose{0, x, 0.5f, 0.9f, 3, 12, 12};
         const Analysis seen = analyse(film(strokes, pose, hd), {});
