@@ -10,17 +10,23 @@ constexpr int kPoints = 80;  // per side
 // Fits the line that most points agree on, trying every pair. Returns the number of points that agree.
 // A top or a bottom runs `across`: the points that a neighbouring side adds at its end cannot win.
 int fitSide(const std::vector<cv::Point2f>& points, bool across, float tolerance, cv::Vec4f& side) {
-    std::vector<cv::Point2f> best, votes;
-    for (size_t i = 0; i < points.size(); ++i)
-        for (size_t j = i + 1; j < points.size(); ++j) {
-            const cv::Point2f along = points[j] - points[i];
+    const int count = int(points.size());
+    std::vector<float> x(count), y(count);  // plain arrays, for the compiler to count several points at once
+    for (int i = 0; i < count; ++i) x[i] = points[i].x, y[i] = points[i].y;
+    int most = 0;
+    cv::Point2f origin, direction;
+    for (int i = 0; i < count; ++i)
+        for (int j = i + 1; j < count; ++j) {
+            const cv::Point2f from = points[i], along = points[j] - from;
             if (std::abs(along.x) > std::abs(along.y) != across) continue;
             const float reach = tolerance * float(cv::norm(along));
-            votes.clear();
-            for (const auto& point : points)
-                if (std::abs(along.cross(point - points[i])) < reach) votes.push_back(point);
-            if (votes.size() > best.size()) best.swap(votes);
+            int votes = 0;
+            for (int k = 0; k < count; ++k) votes += std::abs(along.x * (y[k] - from.y) - along.y * (x[k] - from.x)) < reach;
+            if (votes > most) most = votes, origin = from, direction = along;
         }
+    std::vector<cv::Point2f> best;
+    for (const auto& point : points)
+        if (std::abs(direction.cross(point - origin)) < tolerance * float(cv::norm(direction))) best.push_back(point);
     if (best.size() >= 2) cv::fitLine(best, side, cv::DIST_L2, 0, 0.01, 0.01);
     return int(best.size());
 }
@@ -335,10 +341,18 @@ cv::Mat paperAround(const cv::Mat& gray, const cv::Mat& toFlat, int columns, flo
 cv::Mat denoise(const cv::Mat& image, const Settings& s) {
     cv::Mat clean = image;
     if (s.removeBackground) {
-        const cv::Size window(101, 101);  // wider than any stroke
-        cv::Mat black;
-        cv::morphologyEx(image, black, cv::MORPH_OPEN, cv::Mat::ones(window, CV_8U));
+        // The darkest of each block is enough to look for black.
+        constexpr int block = 4;
+        cv::Mat black((image.rows + block - 1) / block, (image.cols + block - 1) / block, CV_32F, cv::Scalar(255));
+        for (int y = 0; y < image.rows; ++y)
+            for (int x = 0; x < image.cols; ++x) {
+                float& darkest = black.at<float>(y / block, x / block);
+                darkest = std::min(darkest, image.at<float>(y, x));
+            }
+        const cv::Size window(25, 25);  // in blocks: wider than any stroke
+        cv::morphologyEx(black, black, cv::MORPH_OPEN, cv::Mat::ones(window, CV_8U));
         cv::blur(black, black, window);
+        cv::resize(black, black, image.size(), 0, 0, cv::INTER_LINEAR);
         clean = image - black;
         if (s.paperWhite) clean = clean.mul(255 / cv::max(255 - black, 40));
     }
@@ -375,7 +389,12 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     const double otsu = cv::threshold(blurred, threshold, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
     cv::threshold(blurred, threshold, std::min(otsu, 110.0) + s.thresholdOffset, 255, cv::THRESH_BINARY_INV);
     a.timing.end("Threshold");
-    cv::morphologyEx(threshold, closed, cv::MORPH_CLOSE, cv::Mat::ones(3, 3, CV_8U), {-1, -1}, s.closing);
+    // Half the size is enough to fill the inside. The outline comes from the full threshold.
+    cv::resize(threshold, closed, threshold.size() / 2, 0, 0, cv::INTER_AREA);
+    closed = closed > 127;
+    cv::morphologyEx(closed, closed, cv::MORPH_CLOSE, cv::Mat::ones(3, 3, CV_8U), {-1, -1}, (s.closing + 1) / 2);
+    cv::resize(closed, closed, threshold.size(), 0, 0, cv::INTER_NEAREST);
+    closed |= threshold;
     a.timing.end("Closing");
     const cv::Rect inside(pad, pad, small.cols, small.rows);
     a.threshold = threshold(inside);
