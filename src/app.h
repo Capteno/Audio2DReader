@@ -1,0 +1,162 @@
+#pragma once
+
+#include "camera.h"
+#include "sonogram.h"
+#include "sound.h"
+#include "video.h"
+
+#include <GLFW/glfw3.h>
+#include <opencv2/core.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <filesystem>
+#include <string>
+#include <thread>
+#include <vector>
+
+struct Texture {
+    GLuint id = 0;
+    int width = 0, height = 0;
+
+    void upload(const cv::Mat& image);
+};
+
+enum View { kOriginal, kThreshold, kClosed };
+enum Tab { kDraw, kFilm, kListen };
+
+// Step 1: draws a sound as a sonogram.
+struct Drawing {
+    std::filesystem::path source;
+    std::vector<float> sound;     // what the sonogram is made of
+    std::vector<float> original;  // only to listen, at the rate of the file
+    ma_uint32 originalRate = 0;
+    bool playOriginal = false;
+    float from = 0, to = 0;  // part to draw, in seconds
+    float anchor = 0;        // where the mouse was pressed
+    bool dragged = false;
+    int margin = 60;         // in pixels
+    cv::Mat bare, image;     // without and with its margin
+    float playhead = 0;      // in seconds
+    bool playing = false;
+    Texture preview, overview;
+    bool refresh = false;
+    std::string message;
+
+    float duration() const { return float(sound.size()) / kSampleRate; }
+    float shortest() const { return std::min(0.1f, duration()); }
+
+    void open(const std::filesystem::path& path);
+    void draw();
+    void addMargin();
+    size_t sample(float time) const { return std::min(sound.size(), size_t(time * kSampleRate + 0.5f)); }
+    void select(float start, float end);
+    // Long sounds are wider than what graphics cards accept.
+    static void show(Texture& texture, const cv::Mat& image);
+    void save();
+};
+
+// Step 2: films a sonogram with a virtual phone.
+struct Studio {
+    std::filesystem::path source;
+    cv::Mat sonogram;
+    std::vector<CameraKey> keys;
+    Flaws flaws;
+    double time = 0;
+    bool playing = false;
+    int size = 1, rate = 0;
+    int dragged = -1;  // key being moved on the timeline
+    Texture preview;
+    bool refresh = false;
+    std::string message;
+
+    std::filesystem::path target;
+    std::atomic<int> written = 0;
+    int total = 1;
+    std::atomic<int> outcome = 0;  // 0 none, 1 writing, 2 saved, 3 failed
+    std::jthread writer;           // last member: joined before the others are destroyed
+
+    cv::Size frame() const { return size ? cv::Size(1920, 1080) : cv::Size(1280, 720); }
+    int fps() const { return rate ? 60 : 30; }
+    double duration() const { return keys.back().time; }
+
+    int keyAt(double when) const;
+    int addKey();
+    // Columns read per second, 1 being the tempo of the original sound.
+    double tempo() const;
+    double seconds() const { return double(sonogram.cols) / sonogram.rows * kMelBands * Synth::kHop / kSampleRate; }
+
+    void stretchTo(double wanted);
+
+    void update(double elapsed);
+
+    bool writing() const { return outcome == 1; }
+    float progress() const { return float(written) / total; }
+
+    void open(const std::filesystem::path& path);
+
+    // Another part of the same sound can keep the motion and its tempo.
+    void film(const std::filesystem::path& path, const cv::Mat& image, bool keepMotion);
+
+    int frames() const { return int(std::lround(duration() * fps())) + 1; }
+
+    void write();
+};
+
+struct App {
+    int tab = kDraw;
+    Drawing drawing;
+    Studio studio;
+
+    // Step 3: plays the video of a sonogram.
+    Video video;
+    Speaker speaker;
+    Settings settings;
+    std::string name;
+
+    double position = 0;  // in frames
+    int direction = 0;    // -1 backward, 0 paused, 1 forward
+    float speed = 1;
+
+    bool waiting = false;  // for more frames to be loaded
+    int shown = -1;
+    bool refresh = false;
+    double soundUntil = 0;  // the sound also follows the frame while the user scrubs
+    bool sounding = false;
+
+    int view = kOriginal;
+    bool showOutline = true, showContour = false, showCursor = true;
+    double analysisMs = 0;
+
+    cv::Mat frame;
+    Analysis analysis;
+    Texture image, sonogram;
+
+    // Also needed before anything that stops the updates, which would hold the last note.
+    void pause();
+
+    void playSound(float from, float to);
+    void seekSound(float time);
+    void toggleSound();
+    void updateDrawing();
+
+    // Every tab keeps its work, but only the one in view plays.
+    void show(int next);
+
+    // Sends a file to the step that takes it.
+    void openAny(const std::filesystem::path& path);
+
+    void open(const std::string& path);
+
+    // Plays what the virtual phone films, without writing a file.
+    void listen();
+
+    void restart(const std::string& title);
+
+    void seek(double target);
+    void step(int frames);
+    void play(int newDirection);
+
+    void update(double elapsed);
+};

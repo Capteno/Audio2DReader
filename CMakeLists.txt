@@ -29,6 +29,9 @@ target_link_libraries(core PUBLIC ${OpenCV_LIBS})
 
 add_executable(Audio2DReader WIN32
     src/main.cpp
+    src/app.cpp
+    src/interface.cpp
+    src/sound.cpp
     src/miniaudio.cpp
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp

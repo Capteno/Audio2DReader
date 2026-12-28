@@ -1,0 +1,287 @@
+#include "app.h"
+
+#include "imgui.h"
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <cctype>
+#include <chrono>
+#include <fstream>
+#include <iterator>
+
+// The sonogram without its white margin.
+static cv::Mat withoutMargin(const cv::Mat& image) { return image(cv::boundingRect(image < 128)); }
+
+void Texture::upload(const cv::Mat& image) {
+    cv::Mat rgba;
+    cv::cvtColor(image, rgba, image.channels() == 1 ? cv::COLOR_GRAY2RGBA : cv::COLOR_BGR2RGBA);
+    if (!id) glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rgba.cols, rgba.rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data);
+    width = rgba.cols;
+    height = rgba.rows;
+}
+
+void Drawing::open(const std::filesystem::path& path) {
+    auto loaded = readSound(path);
+    if (loaded.empty()) {
+        message = "This sound cannot be read";
+        return;
+    }
+    source = path;
+    sound = std::move(loaded);
+    originalRate = 0;
+    original = readSound(path, originalRate);
+    from = 0;
+    to = duration();
+    draw();
+    show(overview, bare);
+    playhead = 0;
+}
+
+void Drawing::draw() {
+    bare = drawSonogram({sound.begin() + sample(from), sound.begin() + sample(to)}, 0);
+    refresh = false;
+    addMargin();
+}
+
+void Drawing::addMargin() {
+    cv::copyMakeBorder(bare, image, margin, margin, margin, margin, cv::BORDER_CONSTANT, 255);
+    show(preview, image);
+    message.clear();
+}
+
+void Drawing::select(float start, float end) {
+    from = std::clamp(start, 0.f, duration() - shortest());
+    to = std::clamp(end, from + shortest(), duration());
+    refresh = true;
+}
+
+void Drawing::show(Texture& texture, const cv::Mat& image) {
+    cv::Mat narrow = image;
+    if (image.cols > 4096) cv::resize(image, narrow, {4096, image.rows}, 0, 0, cv::INTER_AREA);
+    texture.upload(narrow);
+}
+
+void Drawing::save() {
+    const auto target = freeName(source, "_sonogram", ".png");
+    std::vector<uchar> png;
+    cv::imencode(".png", image, png);
+    std::ofstream file(target, std::ios::binary);  // cv::imwrite does not take accents in paths
+    file.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    file.close();
+    message = (file ? "Saved " : "Cannot write ") + utf8(target.filename());
+}
+
+int Studio::keyAt(double when) const {
+    for (size_t i = 0; i < keys.size(); ++i)
+        if (std::abs(keys[i].time - when) < 0.5 / 60) return int(i);
+    return -1;
+}
+
+int Studio::addKey() {
+    if (const int found = keyAt(time); found >= 0) return found;
+    const auto next = std::find_if(keys.begin(), keys.end(), [&](auto& key) { return key.time > time; });
+    return int(keys.insert(next, cameraAt(keys, time)) - keys.begin());
+}
+
+double Studio::tempo() const {
+    const double from = std::max(0.0, time - 0.02), to = std::min(duration(), time + 0.02);
+    return (cameraAt(keys, to).x - cameraAt(keys, from).x) / (to - from) * seconds();
+}
+
+void Studio::stretchTo(double wanted) {
+    const double stretch = wanted / duration();
+    for (auto& key : keys) key.time *= stretch;
+    time *= stretch;
+    refresh = true;
+}
+
+void Studio::update(double elapsed) {
+    if (playing) {
+        time += elapsed;
+        if (time >= duration()) time = duration(), playing = false;
+        refresh = true;
+    }
+    if (!refresh || sonogram.empty()) return;
+    preview.upload(::film(sonogram, keys, time, frame(), flaws));
+    refresh = false;
+}
+
+void Studio::open(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    const std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
+    cv::Mat image = bytes.empty() ? cv::Mat() : cv::imdecode(bytes, cv::IMREAD_GRAYSCALE);
+    if (image.empty()) {
+        const auto sound = readSound(path);
+        if (sound.empty()) {
+            message = "This file cannot be read";
+            return;
+        }
+        image = drawSonogram(sound);
+    }
+    film(path, image, false);
+}
+
+void Studio::film(const std::filesystem::path& path, const cv::Mat& image, bool keepMotion) {
+    const cv::Mat trimmed = withoutMargin(image);
+    message = writing() ? "Wait for the end of the export"
+            : trimmed.cols < 8 || trimmed.rows < 8 ? "No sonogram in this image"
+            : trimmed.cols > 32000 ? "This sonogram is too long"  // limit of cv::warpPerspective
+            : "";
+    if (!message.empty()) return;
+    const double tempo = sonogram.empty() ? 1 : seconds() / duration();
+    keepMotion &= path == source;
+    source = path;
+    sonogram = trimmed.clone();
+    outcome = 0;
+    if (!keepMotion) {
+        keys = {{0, 0}, {std::max(0.1, seconds()), 1}};
+        time = 0;
+    } else {
+        stretchTo(std::max(0.1 * keys.size(), seconds() / tempo));
+    }
+    playing = false;
+    refresh = true;
+}
+
+void Studio::write() {
+    target = freeName(source, "_video", ".mp4");
+    outcome = 1;
+    written = 0;
+    total = frames();
+    writer = std::jthread([this, path = target, image = sonogram, motion = keys, flaws = flaws, area = frame(), rate = fps()](std::stop_token stop) {
+        const bool ok = writeVideo(path, image, motion, flaws, area, rate, written, stop);
+        outcome = ok ? 2 : stop.stop_requested() ? 0 : 3;
+    });
+}
+
+void App::pause() {
+    direction = 0;
+    soundUntil = 0;
+    sounding = false;
+    speaker.synth.setTarget({}, 0.05);
+    drawing.playing = false;
+    speaker.play(nullptr, 0, 0, kSampleRate);
+}
+
+void App::playSound(float from, float to) {
+    drawing.playing = true;
+    drawing.playhead = from;
+    const auto& sound = drawing.playOriginal ? drawing.original : drawing.sound;
+    const ma_uint32 rate = drawing.playOriginal ? drawing.originalRate : kSampleRate;
+    const auto at = [&](float time) { return std::min(sound.size(), size_t(double(time) * rate + 0.5)); };
+    speaker.play(sound.data(), at(from), at(to), rate);
+}
+
+void App::seekSound(float time) {
+    const float end = speaker.progress().second;
+    if (drawing.playing) playSound(time, time < end ? end : drawing.duration());
+    else drawing.playhead = time;
+}
+
+void App::toggleSound() {
+    if (drawing.playing) pause();
+    else playSound(drawing.playhead < drawing.duration() - 0.01f ? drawing.playhead : 0, drawing.duration());
+}
+
+void App::updateDrawing() {
+    if (drawing.playing) {
+        const auto [at, end] = speaker.progress();
+        drawing.playhead = at;
+        drawing.playing = at < end;
+    }
+    if (drawing.refresh && !ImGui::IsAnyMouseDown()) drawing.draw();
+}
+
+void App::show(int next) {
+    if (next == tab) return;
+    pause();
+    studio.playing = false;
+    tab = next;
+}
+
+void App::openAny(const std::filesystem::path& path) {
+    pause();
+    std::string extension = utf8(path.extension());
+    for (char& c : extension) c = char(std::tolower(static_cast<unsigned char>(c)));
+    const auto is = [&](auto... known) { return ((extension == known) || ...); };
+    const bool sound = is(".wav", ".mp3", ".flac"), image = is(".png", ".jpg", ".jpeg", ".bmp");
+    show(image || (sound && tab == kFilm) ? kFilm : sound ? kDraw : kListen);
+    if (tab == kDraw) drawing.open(path);
+    if (tab == kFilm) studio.open(path);
+    if (tab == kListen) open(utf8(path));
+}
+
+void App::open(const std::string& path) {
+    video.open(path);
+    const auto* bytes = reinterpret_cast<const char8_t*>(path.c_str());
+    restart(utf8(std::filesystem::path(bytes).filename()));
+}
+
+void App::listen() {
+    show(kListen);
+    video.make(studio.frames(), studio.fps(), [image = studio.sonogram, keys = studio.keys, area = studio.frame(), fps = studio.fps(),
+                                               flaws = studio.flaws](int i) { return film(image, keys, double(i) / fps, area, flaws); });
+    restart(utf8(studio.source.filename()) + ", filmed");
+}
+
+void App::restart(const std::string& title) {
+    pause();
+    name = title;
+    waiting = false;
+    position = 0;
+    direction = 1;
+    shown = -1;
+    frame = {};
+    analysis = {};
+}
+
+void App::seek(double target) {
+    position = std::clamp(target, 0.0, std::max(0.0, video.loaded() - 1.0));
+    soundUntil = glfwGetTime() + 0.1;
+}
+
+void App::step(int frames) {
+    direction = 0;
+    seek(std::floor(position) + frames);
+}
+
+void App::play(int newDirection) {
+    const int last = video.loaded() - 1;
+    if (newDirection > 0 && video.finished() && position >= last) position = 0;
+    if (newDirection < 0 && position <= 0) position = last;
+    direction = direction == newDirection ? 0 : newDirection;
+}
+
+void App::update(double elapsed) {
+    const int loaded = video.loaded();
+    if (!loaded) return;
+    // Runs dry when frames come slower than they play: silent until one second is ready.
+    if (video.finished() || direction <= 0 || loaded - 1 > position + video.fps()) waiting = false;
+    else if (position >= loaded - 1) waiting = true;
+    if (!waiting) position += elapsed * video.fps() * speed * direction;
+    if (position < 0 || (position > loaded - 1 && video.finished())) direction = 0;
+    position = std::clamp(position, 0.0, loaded - 1.0);
+
+    const int index = int(position);
+    const bool changed = index != shown || refresh;
+    if (changed) {
+        if (index != shown) frame = video.frame(index);
+        shown = index;
+        refresh = false;
+        const auto start = std::chrono::steady_clock::now();
+        analysis = analyse(frame, settings);
+        analysisMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        image.upload(view == kThreshold ? analysis.threshold : view == kClosed ? analysis.closed : frame);
+        if (!analysis.sonogram.empty()) sonogram.upload(analysis.sonogram);
+    }
+
+    const bool sound = (direction != 0 && !waiting) || glfwGetTime() < soundUntil;
+    if (sound && (changed || !sounding))
+        speaker.synth.setTarget(analysis.mel, 1 / (video.fps() * (direction ? speed : 1)));
+    if (!sound && sounding) speaker.synth.setTarget({}, 0.05);
+    sounding = sound;
+}
