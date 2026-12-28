@@ -10,6 +10,9 @@
 
 ImFont* titleFont = nullptr;
 
+// Over the images: blue for what is read, light blue for the shape found, amber for what stands apart.
+constexpr ImU32 kAccent = IM_COL32(70, 130, 235, 255), kFound = IM_COL32(150, 195, 255, 255), kApart = IM_COL32(245, 185, 85, 255);
+
 // Flat greys and one accent, kept for what is selected or comes next.
 void applyTheme() {
     ImGuiStyle& style = ImGui::GetStyle();
@@ -23,7 +26,7 @@ void applyTheme() {
 
     const auto grey = [](int r, int g, int b) { return ImVec4(r / 255.f, g / 255.f, b / 255.f, 1); };
     const ImVec4 back = grey(22, 24, 28), panel = grey(30, 33, 38), control = grey(43, 47, 54), hovered = grey(56, 61, 70);
-    const ImVec4 accent = grey(70, 130, 235);
+    const ImVec4 accent = ImGui::ColorConvertU32ToFloat4(kAccent);
     ImVec4* colors = style.Colors;
     colors[ImGuiCol_Text] = grey(228, 231, 235);
     colors[ImGuiCol_TextDisabled] = grey(135, 142, 153);
@@ -49,6 +52,12 @@ bool accentButton(const char* label, ImVec2 size = {}) {
     const bool pressed = ImGui::Button(label, size);
     ImGui::PopStyleColor(2);
     return pressed;
+}
+
+// A thin dark edge keeps the line visible on white paper as well as on the sonogram.
+void drawLine(ImDrawList* draw, ImVec2 from, ImVec2 to, ImU32 color, float width) {
+    draw->AddLine(from, to, IM_COL32(16, 22, 34, 150), width + 2);
+    draw->AddLine(from, to, color, width);
 }
 
 void section(const char* title) {
@@ -89,11 +98,11 @@ void drawSheet(const Drawing& drawing, ImVec2 area) {
     if (drawing.shape == Shape::Disc) {
         const float angle = float(2 * CV_PI) * discTurn(along), radius = drawing.bare.cols * scale / 2;
         const auto at = [&](float r) { return ImVec2(origin.x + size.x / 2 + r * radius * std::sin(angle), origin.y + size.y / 2 - r * radius * std::cos(angle)); };
-        draw->AddLine(at(kHole), at(1), IM_COL32(255, 70, 70, 255), 2);
+        drawLine(draw, at(kHole), at(1), kAccent, 2);
         return;
     }
     const float x = origin.x + (drawing.margin + along * drawing.bare.cols) * scale, top = origin.y + drawing.margin * scale;
-    draw->AddLine(ImVec2(x, top), ImVec2(x, top + drawing.bare.rows * scale), IM_COL32(255, 70, 70, 255), 2);
+    drawLine(draw, ImVec2(x, top), ImVec2(x, top + drawing.bare.rows * scale), kAccent, 2);
 }
 
 // The whole sound, where the mouse selects the part to draw.
@@ -117,9 +126,9 @@ void drawSelection(App& app, ImVec2 area) {
     draw->AddImage(ImTextureID(drawing.overview.id), origin, end);
     draw->AddRectFilled(origin, ImVec2(left, end.y), IM_COL32(0, 0, 0, 180));
     draw->AddRectFilled(ImVec2(right, origin.y), end, IM_COL32(0, 0, 0, 180));
-    draw->AddRect(ImVec2(left, origin.y), ImVec2(right, end.y), IM_COL32(60, 220, 110, 255), 0.f, 2.f);
+    draw->AddRect(ImVec2(left, origin.y), ImVec2(right, end.y), kFound, 0.f, 2.f);
     const float cursor = origin.x + drawing.playhead / drawing.duration() * area.x;
-    draw->AddLine(ImVec2(cursor, origin.y), ImVec2(cursor, end.y), IM_COL32(255, 70, 70, 255), 2);
+    drawLine(draw, ImVec2(cursor, origin.y), ImVec2(cursor, end.y), kAccent, 2);
 }
 
 void drawImage(App& app, ImVec2 area) {
@@ -133,15 +142,21 @@ void drawImage(App& app, ImVec2 area) {
     draw->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
     const Analysis& a = app.analysis;
     const auto polygon = [&](const auto& points, ImU32 color) {
-        for (size_t i = 0; i < points.size(); ++i) draw->AddLine(at(points[i]), at(points[(i + 1) % points.size()]), color, 2);
+        std::vector<ImVec2> line;
+        for (const auto& point : points) line.push_back(at(point));
+        draw->AddPolyline(line.data(), int(line.size()), IM_COL32(16, 22, 34, 150), 4.f, ImDrawFlags_Closed);
+        draw->AddPolyline(line.data(), int(line.size()), color, 2.f, ImDrawFlags_Closed);
     };
-    if (app.showContour) polygon(a.contour, IM_COL32(255, 170, 40, 255));
+    if (app.showContour) polygon(a.contour, kApart);
     if (app.showOutline) {
-        for (const auto* points : {&a.corners, &a.rim, &a.hole}) polygon(*points, IM_COL32(60, 220, 110, 255));
-        for (const auto& corner : a.corners) draw->AddCircleFilled(at(corner), 5, IM_COL32(60, 220, 110, 255));
+        for (const auto* points : {&a.corners, &a.rim, &a.hole}) polygon(*points, kFound);
+        for (const auto& corner : a.corners) {
+            draw->AddCircleFilled(at(corner), 6, kAccent);
+            draw->AddCircleFilled(at(corner), 3.5f, IM_COL32_WHITE);
+        }
     }
     if (app.showCursor && a.cursor >= 0)
-        draw->AddLine(at(a.cursorTop), at(a.cursorBottom), IM_COL32(255, 70, 70, 255), 3);
+        drawLine(draw, at(a.cursorTop), at(a.cursorBottom), kAccent, 3);
     draw->PopClipRect();
 }
 
@@ -155,7 +170,7 @@ void drawTape(const App& app, ImVec2 area) {
     const float left = middle - (app.analysis.centre + 0.5f) * scale;
     draw->PushClipRect(origin, end, true);
     draw->AddImage(ImTextureID(app.sonogram.id), ImVec2(left, origin.y), ImVec2(left + app.sonogram.width * scale, end.y));
-    if (app.showCursor) draw->AddLine(ImVec2(middle, origin.y), ImVec2(middle, end.y), IM_COL32(255, 70, 70, 255), 2);
+    if (app.showCursor) drawLine(draw, ImVec2(middle, origin.y), ImVec2(middle, end.y), kAccent, 2);
     draw->PopClipRect();
 }
 
@@ -401,7 +416,7 @@ void drawPreview(Studio& studio, ImVec2 area) {
     ImGui::InvisibleButton("preview", size);
     const float centre = origin.x + size.x / 2;
     draw->AddImage(ImTextureID(studio.preview.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
-    draw->AddLine(ImVec2(centre, origin.y), ImVec2(centre, origin.y + size.y), IM_COL32(255, 70, 70, 160), 2);
+    drawLine(draw, ImVec2(centre, origin.y), ImVec2(centre, origin.y + size.y), kAccent, 2);
 
     const ImGuiIO& io = ImGui::GetIO();
     CameraKey view = cameraAt(studio.keys, studio.time);
@@ -453,11 +468,11 @@ void drawTimeline(Studio& studio) {
 
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(ImVec2(left, middle - 2), ImVec2(left + width, middle + 2), ImGui::GetColorU32(ImGuiCol_FrameBgHovered));
-    draw->AddLine(ImVec2(at(studio.time), origin.y), ImVec2(at(studio.time), origin.y + height), IM_COL32(255, 70, 70, 255), 2);
+    drawLine(draw, ImVec2(at(studio.time), origin.y), ImVec2(at(studio.time), origin.y + height), kAccent, 2);
     const int current = studio.keyAt(studio.time);
     for (size_t i = 0; i < studio.keys.size(); ++i)
         draw->AddNgonFilled(ImVec2(at(studio.keys[i].time), middle), radius,
-                            int(i) == current ? IM_COL32(255, 200, 60, 255) : IM_COL32(66, 150, 250, 255), 4);
+                            int(i) == current ? kApart : kAccent, 4);
 }
 
 void drawStudioTransport(Studio& studio) {
@@ -637,11 +652,11 @@ void drawWindow(App& app) {
     const float panel = ImGui::GetFontSize() * 21;
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     const float width = ImGui::GetContentRegionAvail().x - panel - gap;
-    const bool empty = app.tab == kDraw ? app.drawing.image.empty() : app.tab == kFilm ? app.studio.sonogram.empty() : app.frame.empty();
 
     // Left: the view, and what moves in it below.
     ImGui::BeginChild("work", ImVec2(width, 0));
     drawTabs(app);
+    const bool empty = app.tab == kDraw ? app.drawing.image.empty() : app.tab == kFilm ? app.studio.sonogram.empty() : app.frame.empty();
     const float controls = (app.tab == kFilm ? 2.5f : 2) * ImGui::GetFrameHeightWithSpacing();
     const float strip = app.tab == kFilm ? 0 : ImGui::GetContentRegionAvail().y * 0.25f + gap;
     ImGui::BeginChild("view", ImVec2(0, empty ? 0 : -controls - strip), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
