@@ -11,7 +11,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
-int main(int argc, char** argv) {
+int wmain(int argc, wchar_t** argv) {  // wide, to take any file name
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
     GLFWwindow* window = glfwCreateWindow(1280, 800, "Audio2DReader", nullptr, nullptr);

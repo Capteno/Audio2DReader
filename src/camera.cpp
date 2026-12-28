@@ -7,6 +7,9 @@
 #include <cmath>
 #include <string>
 
+#define NOMINMAX
+#include <windows.h>
+
 CameraKey cameraAt(const std::vector<CameraKey>& keys, double time) {
     if (time <= keys.front().time) return keys.front();
     if (time >= keys.back().time) return keys.back();
@@ -64,18 +67,6 @@ CameraKey shaken(CameraKey key, double time, cv::Size sonogram, float shake) {
     return key;
 }
 
-static cv::Mat greyView(const cv::Mat& sonogram, const cv::Mat& view, cv::Size frame) {
-    cv::Mat image;
-    cv::warpPerspective(sonogram, image, view, frame, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar::all(255));
-    return image;
-}
-
-cv::Mat film(const cv::Mat& sonogram, const CameraKey& key, cv::Size frame) {
-    cv::Mat image;
-    cv::cvtColor(greyView(sonogram, cameraView(key, sonogram.size(), frame), frame), image, cv::COLOR_GRAY2BGR);
-    return image;
-}
-
 cv::Mat film(const cv::Mat& sonogram, const std::vector<CameraKey>& keys, double time, cv::Size frame, const Flaws& flaws) {
     const auto view = [&](double part) {  // from 0 to 1 while the frame gathers light
         const double when = time + (part - 0.5) * flaws.exposure;
@@ -89,7 +80,10 @@ cv::Mat film(const cv::Mat& sonogram, const std::vector<CameraKey>& keys, double
     const int count = std::clamp(int(std::ceil(cv::norm(corners, moved, cv::NORM_INF) / 2)), 1, 32);
 
     cv::Mat sum = cv::Mat::zeros(frame, CV_32F), image;
-    for (int i = 0; i < count; ++i) cv::accumulate(greyView(sonogram, view((i + 0.5) / count), frame), sum);
+    for (int i = 0; i < count; ++i) {
+        cv::warpPerspective(sonogram, image, view((i + 0.5) / count), frame, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar::all(255));
+        cv::accumulate(image, sum);
+    }
     sum.convertTo(image, CV_8U, 1.0 / count);
     if (flaws.blur > 0) cv::GaussianBlur(image, image, {}, flaws.blur * frame.height / 1080);
     if (flaws.noise > 0 || flaws.shadow > 0) {
@@ -112,7 +106,11 @@ bool writeVideo(const std::filesystem::path& path, const cv::Mat& sonogram, cons
     // The Windows encoder does not take accents in paths, so the file gets its name once complete.
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     std::error_code error;
-    const fs::path draft = fs::temp_directory_path(error) / ("Audio2DReader" + std::to_string(stamp) + ".mp4");
+    fs::path folder = fs::temp_directory_path(error);
+    // The short name of a folder has only plain letters.
+    if (wchar_t plain[MAX_PATH]; const DWORD length = GetShortPathNameW(folder.c_str(), plain, MAX_PATH))
+        if (length < MAX_PATH) folder = plain;
+    const fs::path draft = folder / ("Audio2DReader" + std::to_string(stamp) + ".mp4");
     bool ok = false;
     try {
         cv::VideoWriter writer;

@@ -29,7 +29,9 @@ void Speaker::start(ma_uint32 rate) {
             samples[i] *= self->fade;
         }
     };
-    ready = ma_device_init(nullptr, &config, &device) == MA_SUCCESS && ma_device_start(&device) == MA_SUCCESS;
+    // Without a device, miniaudio falls back to one that plays nothing.
+    ready = ma_device_init(nullptr, &config, &device) == MA_SUCCESS && ma_device_start(&device) == MA_SUCCESS &&
+            device.pContext->backend != ma_backend_null;
 }
 
 void Speaker::play(const float* samples, size_t from, size_t to, ma_uint32 rate) {

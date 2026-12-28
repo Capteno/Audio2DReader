@@ -27,8 +27,7 @@ add_library(core STATIC src/camera.cpp src/sonogram.cpp src/synth.cpp src/video.
 target_include_directories(core PUBLIC src)
 target_link_libraries(core PUBLIC ${OpenCV_LIBS})
 
-add_executable(Audio2DReader WIN32
-    src/main.cpp
+add_library(ui STATIC
     src/app.cpp
     src/interface.cpp
     src/sound.cpp
@@ -39,18 +38,21 @@ add_executable(Audio2DReader WIN32
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
-target_include_directories(Audio2DReader PRIVATE
+target_include_directories(ui PUBLIC
     ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${miniaudio_SOURCE_DIR})
-target_link_libraries(Audio2DReader PRIVATE core glfw OpenGL::GL)
+target_link_libraries(ui PUBLIC core glfw OpenGL::GL)
+
+add_executable(Audio2DReader WIN32 src/main.cpp)
+target_link_libraries(Audio2DReader PRIVATE ui)
 
 enable_testing()
 add_executable(tests tests/tests.cpp)
-target_link_libraries(tests PRIVATE core)
+target_link_libraries(tests PRIVATE ui)
 add_test(NAME tests COMMAND tests)
 
 if(MSVC)
     target_compile_options(core PRIVATE /W4)
-    target_link_options(Audio2DReader PRIVATE /ENTRY:mainCRTStartup)
+    target_link_options(Audio2DReader PRIVATE /ENTRY:wmainCRTStartup)
 endif()
 
 if(WIN32)

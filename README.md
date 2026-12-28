@@ -8,7 +8,7 @@ This is a C++ rewrite of a Python prototype made during an internship on reading
 
 ## How it works
 
-1. **Find the sonogram.** Threshold, morphological closing, then the largest contour. Each side is the line that most of its points agree on, so a notch or a spur is ignored, then it is moved to the edge of the print with sub-pixel accuracy. A side cut by the frame is drawn square to the top and the bottom.
+1. **Find the sonogram.** Threshold, morphological closing, then the largest contour. Each side is the line that most of its points agree on, so a notch or a spur is ignored, then it is moved to the edge of the print with sub-pixel accuracy. A side cut by the frame follows the perspective of the other sides, checked against the strokes of the sonogram, which must stand upright.
 2. **Flatten it.** A homography turns it into an image of 256 mel bands, low frequencies on top. The local black level is subtracted to remove glare and washed-out ink.
 3. **Read a column.** The column under the centre of the frame goes from grey levels to decibels, then from mel bands to STFT bins.
 4. **Rebuild the phase.** A sonogram only holds magnitudes. The phase is recovered in real time with [RT-PGHI](https://ltfat.org/notes/ltfatnote043.pdf), then an inverse STFT gives the sound.
@@ -47,5 +47,7 @@ Exports are saved next to the source and never overwrite a file.
 
 - The sonogram must be black, on white paper. A coloured or wooden table around the paper is fine, a black one is not.
 - It must be roughly upright: turned by more than 45°, it is read along the wrong axis.
+- Keep part of its top and bottom in view: the height of a note is measured between them.
+- Film with the normal lens. A wide angle (0.5x) bends the perspective that the detection expects.
 - Expected format: mel sonogram, 22 050 Hz, 1024-point FFT, hop of 256, low frequencies on top.
 - Every frame is kept in memory, so it suits videos of a few minutes at most.

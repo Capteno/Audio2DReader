@@ -1,7 +1,4 @@
-#include "camera.h"
-#include "sonogram.h"
-#include "synth.h"
-#include "video.h"
+#include "app.h"
 #include <opencv2/imgproc.hpp>
 #include <cmath>
 #include <cstdio>
@@ -136,7 +133,7 @@ int main() {
     cv::line(strokes, {0, band}, {399, band}, 250, 3);
     const cv::Size hd(1280, 720);
     for (const CameraKey& pose : {CameraKey{0, 0.5f, 0.5f, 0.6f}, CameraKey{0, 0.4f, 0.5f, 0.5f, 10, 20, -15}}) {
-        const Analysis seen = analyse(film(strokes, pose, hd), {});
+        const Analysis seen = analyse(film(strokes, {pose}, 0, hd, {}), {});
         std::vector<cv::Point2f> truth = {{-0.5f, -0.5f}, {399.5f, -0.5f}, {399.5f, 255.5f}, {-0.5f, 255.5f}};
         cv::perspectiveTransform(truth, truth, cameraView(pose, strokes.size(), hd));
         check(seen.corners.size() == 4, "a filmed sonogram is found");
@@ -148,7 +145,7 @@ int main() {
     for (int x = 20; x < beats.cols; x += 30 + x % 50) cv::line(beats, {x, 0}, {x, kMelBands - 1}, 200, 2);
     for (const float tilt : {-15.f, 15.f}) {
         const CameraKey pose{0, 0.5f, 0.5f, 0.75f, 3, tilt, 15};
-        const Analysis seen = analyse(film(beats, pose, hd), {});
+        const Analysis seen = analyse(film(beats, {pose}, 0, hd, {}), {});
         check(seen.cursor >= 0, "a sonogram cut on both sides is read");
         std::vector<cv::Point2f> column = {seen.cursorTop, seen.cursorBottom};
         cv::perspectiveTransform(column, column, cameraView(pose, beats.size(), hd).inv());
@@ -156,7 +153,7 @@ int main() {
     }
     for (const float turn : {-7.f, 7.f}) {  // a corner of the frame hides more than half of the top, even over the cursor
         const CameraKey pose{0, turn < 0 ? 0.85f : 0.15f, 0.72f, 0.75f, turn};
-        const Analysis seen = analyse(film(beats, pose, hd), {});
+        const Analysis seen = analyse(film(beats, {pose}, 0, hd, {}), {});
         check(seen.cursor >= 0 && seen.cursorTop.y < 0, "a sonogram over a corner of the frame is read");
         std::vector<cv::Point2f> column = {seen.cursorTop, seen.cursorBottom};
         cv::perspectiveTransform(column, column, cameraView(pose, beats.size(), hd).inv());
@@ -173,7 +170,7 @@ int main() {
     }
     for (const auto& [sheet, x] : {std::pair(strokes, 0.2f), std::pair(beats, 0.1f), std::pair(beats, 0.9f)}) {
         const CameraKey pose{0, x, 0.5f, 0.9f, 3, 12, 12};
-        const Analysis seen = analyse(film(sheet, pose, hd), {});
+        const Analysis seen = analyse(film(sheet, {pose}, 0, hd, {}), {});
         check(seen.cursor >= 0, "a sonogram cut on one side is read");
         std::vector<cv::Point2f> column = {seen.cursorTop, seen.cursorBottom};
         cv::perspectiveTransform(column, column, cameraView(pose, sheet.size(), hd).inv());
@@ -236,4 +233,25 @@ int main() {
     video.make(16, 30, [&](int i) { return film(strokes, {{0, 0.2f}, {0.5, 0.8f}}, i / 30.0, hd, {}); });
     while (!video.finished()) std::this_thread::yield();
     check(video.loaded() == 16 && std::abs(analyse(video.frame(15), {}).cursor - last.cursor) <= 1, "a video reads the same without a file");
+
+    // An export goes on while the other tabs are used, and filming something else waits for its end.
+    glfwInit();
+    {
+        App app;
+        app.tab = kFilm;
+        app.studio.film(file, strokes, false);
+        app.studio.write();
+        const auto target = app.studio.target;
+        app.listen();
+        check(app.tab == kListen && app.studio.writing(), "listening does not stop the export");
+        app.show(kDraw);
+        app.studio.film("other.png", beats, false);
+        check(app.studio.writing() && !app.studio.message.empty() && app.studio.source == file, "filming again waits for the export");
+        while (app.studio.writing()) std::this_thread::yield();
+        check(app.studio.outcome == 2 && std::filesystem::exists(target), "the export is saved");
+        app.studio.film("other.png", beats, false);
+        check(app.studio.message.empty() && app.studio.sonogram.cols == beats.cols, "then something else can be filmed");
+        std::filesystem::remove(target);
+    }
+    glfwTerminate();
 }

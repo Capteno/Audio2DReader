@@ -35,7 +35,6 @@ cv::Mat cameraView(const CameraKey& key, cv::Size sonogram, cv::Size frame);
 CameraKey shaken(CameraKey key, double time, cv::Size sonogram, float shake);
 
 // What the phone sees of a grey sonogram without its margin.
-cv::Mat film(const cv::Mat& sonogram, const CameraKey& key, cv::Size frame);
 cv::Mat film(const cv::Mat& sonogram, const std::vector<CameraKey>& keys, double time, cv::Size frame, const Flaws& flaws);
 
 // Writes the whole motion as an MP4 file. Returns false when it fails or is stopped, and then leaves no file.
