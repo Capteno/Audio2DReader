@@ -54,6 +54,8 @@ struct Texture {
 struct Speaker {
     Synth synth;
     std::atomic<float> volume = 0.7f;
+    std::atomic<double> alive = 0;  // last turn of the main loop, which Windows blocks while the window is moved
+    float fade = 1;
     ma_device device{};
     bool ready = false;
 
@@ -67,7 +69,11 @@ struct Speaker {
             auto* self = static_cast<Speaker*>(device->pUserData);
             auto* samples = static_cast<float*>(out);
             self->synth.render(samples, int(count));
-            for (ma_uint32 i = 0; i < count; ++i) samples[i] = std::tanh(samples[i] * self->volume / 35);  // 35: usual level of a sonogram
+            const float target = glfwGetTime() - self->alive < 0.2 ? 1.f : 0.f;
+            for (ma_uint32 i = 0; i < count; ++i) {
+                self->fade += (target - self->fade) * 0.005f;
+                samples[i] = std::tanh(samples[i] * self->volume / 35) * self->fade;  // 35: usual level of a sonogram
+            }
         };
         ready = ma_device_init(nullptr, &config, &device) == MA_SUCCESS && ma_device_start(&device) == MA_SUCCESS;
     }
@@ -727,9 +733,9 @@ int main(int argc, char** argv) {
         double last = glfwGetTime();
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
-            const double now = glfwGetTime();
-            app.studio.open ? app.studio.update(now - last) : app.update(now - last);
-            last = now;
+            const double now = glfwGetTime(), elapsed = std::min(now - last, 0.1);  // no jump after a blocked turn
+            app.studio.open ? app.studio.update(elapsed) : app.update(elapsed);
+            app.speaker.alive = last = now;
 
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
