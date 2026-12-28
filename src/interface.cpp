@@ -345,6 +345,10 @@ void drawPanel(App& app) {
     section("Sonogram to sound");
     app.refresh |= ImGui::DragFloatRange2("Levels", &s.minDb, &s.maxDb, 0.5f, -60, 90, "%.0f dB", "%.0f dB",
                                           ImGuiSliderFlags_AlwaysClamp);
+    if (int white = !s.paperWhite; ImGui::Combo("White", &white, "Paper\0Loudest point\0")) {
+        s.paperWhite = white == 0;
+        app.refresh = true;
+    }
     app.refresh |= ImGui::SliderFloat("Noise floor", &s.noiseFloor, 0, 100, "%.0f", ImGuiSliderFlags_AlwaysClamp);
     app.refresh |= ImGui::Checkbox("Remove the background", &s.removeBackground);
     if (ImGui::Button("Reset")) {

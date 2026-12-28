@@ -214,6 +214,14 @@ int main() {
         const double level = cv::mean(seen.sonogram(cv::Rect(300, 104, 300, 4)))[0];
         check(std::abs(level - 146) < 12, "a faint sound stays faint");
     }
+    for (const Shape shape : {Shape::Strip, Shape::Disc}) {
+        const cv::Mat sheet = shape == Shape::Disc ? drawDisc(faint) : faint;
+        const cv::Mat frame = film(sheet, {{0, 0.5f, 0.5f, 0.6f}}, 0, hd, {});
+        double paper, loudest;
+        cv::minMaxLoc(analyse(frame, {.shape = shape}).sonogram, nullptr, &paper);
+        cv::minMaxLoc(analyse(frame, {.shape = shape, .paperWhite = false}).sonogram, nullptr, &loudest);
+        check(paper < 175 && loudest > 250, "white is the paper or the loudest point");
+    }
 
     // The disc: drawn, filmed at an angle in any position, and read where its needle is.
     cv::Mat scale(kMelBands, 700, CV_8U, cv::Scalar(20));  // one note after the other, going up

@@ -331,7 +331,7 @@ cv::Mat paperAround(const cv::Mat& gray, const cv::Mat& toFlat, int columns, flo
     return paper;
 }
 
-// Subtracts the local black level, then the noise floor. White stays white, and strokes keep their shape.
+// Subtracts the local black level, then the noise floor. Strokes keep their shape.
 cv::Mat denoise(const cv::Mat& image, const Settings& s) {
     cv::Mat clean = image;
     if (s.removeBackground) {
@@ -339,11 +339,13 @@ cv::Mat denoise(const cv::Mat& image, const Settings& s) {
         cv::Mat black;
         cv::morphologyEx(image, black, cv::MORPH_OPEN, cv::Mat::ones(window, CV_8U));
         cv::blur(black, black, window);
-        const cv::Mat range = cv::max(255 - black, 40);
-        clean = (image - black).mul(255 / range);
+        clean = image - black;
+        if (s.paperWhite) clean = clean.mul(255 / cv::max(255 - black, 40));
     }
     const float floor = std::min(s.noiseFloor, 254.f);
-    return cv::min(cv::max((clean - floor) * (255 / (255 - floor)), 0), 255);
+    double white = 255;
+    if (!s.paperWhite) cv::minMaxLoc(clean, nullptr, &white);
+    return cv::min(cv::max((clean - floor) * (255 / std::max(1.0, white - floor)), 0), 255);
 }
 
 } // namespace
@@ -402,9 +404,9 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     a.corners = quad;
 
     image.convertTo(image, CV_32F);
-    // White is the paper. Stretching the loudest point to white instead would change every level.
-    const cv::Mat range = paperAround(gray, toFlat, columns, float(high)) - low;
-    image = cv::min((image - low).mul(255 / range), 255);
+    // Taking the loudest point for white changes every level.
+    if (s.paperWhite) image = cv::min((image - low).mul(255 / (paperAround(gray, toFlat, columns, float(high)) - low)), 255);
+    else image = (image - low) * (255 / (high - low));
     image = denoise(image, s);
     // What the frame does not show is silent.
     cv::Mat hidden;
