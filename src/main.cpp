@@ -14,7 +14,11 @@
 #define NOMINMAX
 #include <windows.h>
 #include <commdlg.h>
+#include <dwmapi.h>
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "dwmapi.lib")
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
 
 #include <atomic>
 #include <chrono>
@@ -29,6 +33,55 @@
 #include <vector>
 
 namespace {
+
+constexpr ImU32 kBack = IM_COL32(10, 11, 13, 255);  // behind the images
+ImFont* titleFont = nullptr;
+
+// Flat greys and one accent, kept for what is selected or comes next.
+void applyTheme() {
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowPadding = {14, 12};
+    style.FramePadding = {9, 4};
+    style.ItemSpacing = {8, 5};
+    style.ChildRounding = 8;
+    style.FrameRounding = style.GrabRounding = style.PopupRounding = 5;
+    style.WindowBorderSize = style.ChildBorderSize = 0;
+    style.ScrollbarSize = 10;
+
+    const auto grey = [](int r, int g, int b) { return ImVec4(r / 255.f, g / 255.f, b / 255.f, 1); };
+    const ImVec4 back = grey(22, 24, 28), panel = grey(30, 33, 38), control = grey(43, 47, 54), hovered = grey(56, 61, 70);
+    const ImVec4 accent = grey(70, 130, 235);
+    ImVec4* colors = style.Colors;
+    colors[ImGuiCol_Text] = grey(228, 231, 235);
+    colors[ImGuiCol_TextDisabled] = grey(135, 142, 153);
+    colors[ImGuiCol_WindowBg] = back;
+    colors[ImGuiCol_PopupBg] = panel;
+    colors[ImGuiCol_Border] = hovered;
+    colors[ImGuiCol_Button] = colors[ImGuiCol_FrameBg] = control;
+    colors[ImGuiCol_ButtonHovered] = colors[ImGuiCol_FrameBgHovered] = colors[ImGuiCol_FrameBgActive] = hovered;
+    colors[ImGuiCol_HeaderHovered] = colors[ImGuiCol_Header] = hovered;
+    colors[ImGuiCol_ButtonActive] = colors[ImGuiCol_HeaderActive] = accent;
+    colors[ImGuiCol_SliderGrab] = colors[ImGuiCol_SliderGrabActive] = accent;
+    colors[ImGuiCol_CheckMark] = colors[ImGuiCol_PlotLines] = colors[ImGuiCol_PlotHistogram] = accent;
+    colors[ImGuiCol_ScrollbarBg] = panel;
+}
+
+// A button in the accent color: the selected one, or the next step.
+bool accentButton(const char* label, ImVec2 size = {}) {
+    const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
+    ImGui::PushStyleColor(ImGuiCol_Button, accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, accent);
+    const bool pressed = ImGui::Button(label, size);
+    ImGui::PopStyleColor(2);
+    return pressed;
+}
+
+void section(const char* title) {
+    ImGui::Dummy({0, ImGui::GetStyle().ItemSpacing.y});
+    ImGui::PushFont(titleFont, 0);
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+}
 
 std::string utf8(const std::filesystem::path& path) {
     const auto text = path.u8string();
@@ -481,7 +534,7 @@ struct App {
 void drawHint(ImVec2 area, const char* text) {
     const ImVec2 origin = ImGui::GetCursorScreenPos(), size = ImGui::CalcTextSize(text);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(origin, ImVec2(origin.x + area.x, origin.y + area.y), IM_COL32_BLACK);
+    draw->AddRectFilled(origin, ImVec2(origin.x + area.x, origin.y + area.y), kBack, ImGui::GetStyle().ChildRounding);
     draw->AddText(ImVec2(origin.x + (area.x - size.x) / 2, origin.y + (area.y - size.y) / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
 }
 
@@ -491,7 +544,7 @@ void drawSheet(const Drawing& drawing, ImVec2 area) {
     const ImVec2 size(drawing.image.cols * scale, drawing.image.rows * scale), cursor = ImGui::GetCursorScreenPos();
     const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), IM_COL32_BLACK);
+    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), kBack, ImGui::GetStyle().ChildRounding);
     draw->AddImage(ImTextureID(drawing.preview.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
     if (drawing.playhead < drawing.from || drawing.playhead > drawing.to) return;
     const float along = (drawing.playhead - drawing.from) / (drawing.to - drawing.from);
@@ -531,7 +584,7 @@ void drawImage(App& app, ImVec2 area) {
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), IM_COL32_BLACK);
+    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), kBack, ImGui::GetStyle().ChildRounding);
     draw->AddImage(ImTextureID(app.image.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
     const auto at = [&](auto point) { return ImVec2(origin.x + point.x * scale, origin.y + point.y * scale); };
     draw->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
@@ -555,7 +608,7 @@ void drawTape(const App& app, ImVec2 area) {
     const float middle = origin.x + area.x / 2;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (app.analysis.sonogram.empty()) return drawHint(area, "No sonogram in this frame");
-    draw->AddRectFilled(origin, end, IM_COL32_BLACK);
+    draw->AddRectFilled(origin, end, kBack, ImGui::GetStyle().ChildRounding);
     const float scale = area.y / app.sonogram.height;
     const float left = middle - (app.analysis.centre + 0.5f) * scale;
     draw->PushClipRect(origin, end, true);
@@ -581,9 +634,7 @@ int drawRow(const char* left, const std::vector<Item>& items, const char* right)
     int pressed = -1;
     for (int i = 0; i < int(items.size()); ++i) {
         ImGui::BeginDisabled(!items[i].enabled);
-        if (items[i].active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(items[i].label)) pressed = i;
-        if (items[i].active) ImGui::PopStyleColor();
+        if (items[i].active ? accentButton(items[i].label) : ImGui::Button(items[i].label)) pressed = i;
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("%s", items[i].help);
         ImGui::SameLine();
@@ -660,13 +711,13 @@ void drawDrawingPanel(App& app) {
     if (d.image.empty()) return;
 
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
-    ImGui::SeparatorText("Playback");
+    section("Playback");
     drawVolume(app.speaker);
-    ImGui::SeparatorText("Part to draw");
+    section("Part to draw");
     d.refresh |= ImGui::SliderFloat("Start", &d.from, 0, d.to - d.shortest(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
     d.refresh |= ImGui::SliderFloat("End", &d.to, d.from + d.shortest(), d.duration(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::Button("Whole sound")) d.select(0, d.duration());
-    ImGui::SeparatorText("Image");
+    section("Image");
     if (ImGui::SliderInt("White border", &d.margin, 0, 200, "%d px", ImGuiSliderFlags_AlwaysClamp)) d.addMargin();
     ImGui::SetItemTooltip("The reader needs white around the sonogram: use 0 only on white paper");
     ImGui::PopItemWidth();
@@ -678,11 +729,11 @@ void drawPanel(App& app) {
     if (app.name.empty()) return;
 
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
-    ImGui::SeparatorText("Playback");
+    section("Playback");
     ImGui::SliderFloat("Speed", &app.speed, 0.1f, 2, "x %.2f", ImGuiSliderFlags_AlwaysClamp);
     drawVolume(app.speaker);
 
-    ImGui::SeparatorText("View");
+    section("View");
     app.refresh |= ImGui::Combo("Image", &app.view, "Original\0Threshold\0Closed\0");
     ImGui::Checkbox("Outline", &app.showOutline);
     ImGui::SameLine();
@@ -691,11 +742,11 @@ void drawPanel(App& app) {
     ImGui::Checkbox("Cursor", &app.showCursor);
 
     Settings& s = app.settings;
-    ImGui::SeparatorText("Detection");
+    section("Detection");
     app.refresh |= ImGui::SliderInt("Threshold", &s.thresholdOffset, -100, 100, "%+d", ImGuiSliderFlags_AlwaysClamp);
     app.refresh |= ImGui::SliderInt("Closing", &s.closing, 1, 80, "%d", ImGuiSliderFlags_AlwaysClamp);
 
-    ImGui::SeparatorText("Sonogram to sound");
+    section("Sonogram to sound");
     app.refresh |= ImGui::DragFloatRange2("Levels", &s.minDb, &s.maxDb, 0.5f, -60, 90, "%.0f dB", "%.0f dB",
                                           ImGuiSliderFlags_AlwaysClamp);
     app.refresh |= ImGui::SliderFloat("Noise floor", &s.noiseFloor, 0, 100, "%.0f", ImGuiSliderFlags_AlwaysClamp);
@@ -706,7 +757,7 @@ void drawPanel(App& app) {
     }
     ImGui::PopItemWidth();
 
-    ImGui::SeparatorText("Spectrum at the cursor");
+    section("Spectrum at the cursor");
     auto spectrum = app.speaker.synth.magnitude();
     for (float& value : spectrum) value = 20 * std::log10(value + 1e-3f);
     ImGui::PlotLines("##spectrum", spectrum.data(), int(spectrum.size()), 0, nullptr, -20, 80,
@@ -735,7 +786,7 @@ void drawPreview(Studio& studio, ImVec2 area) {
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), IM_COL32_BLACK);
+    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), kBack, ImGui::GetStyle().ChildRounding);
     ImGui::SetCursorScreenPos(origin);
     ImGui::InvisibleButton("preview", size);
     const float centre = origin.x + size.x / 2;
@@ -850,7 +901,7 @@ void drawStudioPanel(App& app) {
     if (studio.sonogram.empty()) return;
 
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
-    ImGui::SeparatorText("Video");
+    section("Video");
     float duration = float(studio.duration());
     if (ImGui::DragFloat("Duration", &duration, 0.02f, 0.1f * studio.keys.size(), 600, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
         studio.stretchTo(duration);
@@ -859,7 +910,7 @@ void drawStudioPanel(App& app) {
     studio.refresh |= ImGui::Combo("Size", &studio.size, "1280 x 720\0" "1920 x 1080\0");
     ImGui::Combo("Rate", &studio.rate, "30 fps\0" "60 fps\0");
 
-    ImGui::SeparatorText(studio.keyAt(studio.time) >= 0 ? "View of this key" : "View (a change adds a key)");
+    section(studio.keyAt(studio.time) >= 0 ? "View of this key" : "View (a change adds a key)");
     CameraKey view = cameraAt(studio.keys, studio.time);
     float x = view.x * 100, y = view.y * 100, zoom = view.zoom * 100;
     constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
@@ -877,7 +928,7 @@ void drawStudioPanel(App& app) {
         editKey(studio, view);
     }
 
-    ImGui::SeparatorText("Whole video");
+    section("Whole video");
     float shake = studio.flaws.shake * 100;
     if (ImGui::SliderFloat("Shake", &shake, 0, 100, "%.0f %%", clamp)) studio.flaws.shake = shake / 100, studio.refresh = true;
     studio.refresh |= ImGui::SliderFloat("Blur", &studio.flaws.blur, 0, 10, "%.1f px", clamp);
@@ -897,7 +948,7 @@ void drawExport(App& app) {
         ImGui::BeginDisabled(app.drawing.image.empty());
         if (ImGui::Button("Export the image", wide)) app.drawing.save();
         ImGui::BeginDisabled(app.studio.writing());
-        if (ImGui::Button("Film it  >", wide)) {
+        if (accentButton("Film it  >", wide)) {
             app.studio.film(app.drawing.source, app.drawing.bare, true);
             if (app.studio.message.empty()) app.show(kFilm);
             else app.drawing.message = app.studio.message;
@@ -917,7 +968,7 @@ void drawExport(App& app) {
     } else if (ImGui::Button("Export the video", wide)) {
         studio.write();
     }
-    if (ImGui::Button("Listen to it  >", wide)) app.listen();
+    if (accentButton("Listen to it  >", wide)) app.listen();
     ImGui::EndDisabled();
     ImGui::TextWrapped("%s", (outcome == 2 ? "Saved " + utf8(studio.target.filename())
                               : outcome == 3 ? "The video could not be written" : studio.message).c_str());
@@ -927,18 +978,22 @@ void drawExport(App& app) {
 void drawTabs(App& app) {
     const char* names[] = {"1   Draw", "2   Film", "3   Listen"};
     const char* help[] = {"Turn a sound into a sonogram", "Film a sonogram with a virtual phone", "Read the video of a sonogram as sound"};
-    const float width = ImGui::GetFontSize() * 11, gap = ImGui::GetStyle().ItemSpacing.x;
-    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 3 * width - 2 * gap) / 2);
+    const ImVec2 size(ImGui::GetFontSize() * 8.5f, ImGui::GetFrameHeight() * 1.15f);
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - 3 * size.x) / 2);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddRectFilled(origin, ImVec2(origin.x + 3 * size.x, origin.y + size.y), ImGui::GetColorU32(ImGuiCol_FrameBg),
+                                              ImGui::GetStyle().FrameRounding);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4());
     for (int i = 0; i < 3; ++i) {
         std::string label = names[i];
         if (i == kFilm && app.studio.writing()) label += "   " + std::to_string(int(app.studio.progress() * 100)) + " %";
         label += "###tab" + std::to_string(i);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(app.tab == i ? ImGuiCol_ButtonActive : ImGuiCol_FrameBg));
-        if (ImGui::Button(label.c_str(), ImVec2(width, ImGui::GetFrameHeight() * 1.3f))) app.show(i);
-        ImGui::PopStyleColor();
+        if (app.tab == i ? accentButton(label.c_str(), size) : ImGui::Button(label.c_str(), size)) app.show(i);
         ImGui::SetItemTooltip("%s", help[i]);
-        if (i < 2) ImGui::SameLine();
+        if (i < 2) ImGui::SameLine(0, 0);
     }
+    ImGui::PopStyleColor();
+    ImGui::Dummy({0, 1});
 }
 
 void handleKeys(App& app) {
@@ -962,7 +1017,7 @@ void drawWindow(App& app) {
     ImGui::SetNextWindowSize(viewport->WorkSize);
     ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
-    const float panel = ImGui::GetFontSize() * 20;
+    const float panel = ImGui::GetFontSize() * 21;
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     const float width = ImGui::GetContentRegionAvail().x - panel - gap;
     const bool empty = app.tab == kDraw ? app.drawing.image.empty() : app.tab == kFilm ? app.studio.sonogram.empty() : app.frame.empty();
@@ -995,7 +1050,8 @@ void drawWindow(App& app) {
 
     // Right: the file, the settings, then the export, at the same place in every tab.
     ImGui::SameLine();
-    ImGui::BeginChild("panel");
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_PopupBg));
+    ImGui::BeginChild("panel", {}, ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::BeginChild("settings", ImVec2(0, app.tab == kListen ? 0 : -4 * ImGui::GetFrameHeightWithSpacing()));
     if (app.tab == kDraw) drawDrawingPanel(app);
     if (app.tab == kFilm) drawStudioPanel(app);
@@ -1003,6 +1059,7 @@ void drawWindow(App& app) {
     ImGui::EndChild();
     if (app.tab != kListen) drawExport(app);
     ImGui::EndChild();
+    ImGui::PopStyleColor();
     ImGui::End();
 }
 
@@ -1011,8 +1068,10 @@ void drawWindow(App& app) {
 int main(int argc, char** argv) {
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    GLFWwindow* window = glfwCreateWindow(1280, 760, "Audio2DReader", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1280, 800, "Audio2DReader", nullptr, nullptr);
     if (!window) return 1;
+    const BOOL dark = TRUE;
+    DwmSetWindowAttribute(glfwGetWin32Window(window), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
 
@@ -1020,10 +1079,12 @@ int main(int argc, char** argv) {
     ImGui::GetIO().IniFilename = nullptr;
     float scale = 1;
     glfwGetWindowContentScale(window, &scale, nullptr);
+    applyTheme();
     ImGui::GetStyle().ScaleAllSizes(scale);
     ImGui::GetStyle().FontScaleDpi = scale;
-    if (std::filesystem::exists("C:/Windows/Fonts/segoeui.ttf"))
-        ImGui::GetIO().Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 17);
+    ImFontAtlas& fonts = *ImGui::GetIO().Fonts;
+    if (std::filesystem::exists("C:/Windows/Fonts/segoeui.ttf")) fonts.AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 17);
+    if (std::filesystem::exists("C:/Windows/Fonts/seguisb.ttf")) titleFont = fonts.AddFontFromFileTTF("C:/Windows/Fonts/seguisb.ttf", 17);
 
     {
         App app;
