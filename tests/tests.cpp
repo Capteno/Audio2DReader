@@ -144,10 +144,24 @@ int main() {
         check(std::abs((seen.cursor + 0.5) / seen.sonogram.cols - pose.x) < 0.01, "the reader is where the phone points");
     }
 
+    // The hand moves the view by a few pixels, never the same way twice. Blur keeps a line at its band.
+    const CameraKey still{0, 0.5f, 0.5f, 0.6f};
+    double furthest = 0;
+    for (double t = 0; t < 4; t += 0.05) {
+        const CameraKey moved = shaken(still, t, strokes.size(), 1);
+        furthest = std::max(furthest, std::abs(moved.y - still.y) * still.zoom);
+    }
+    check(furthest > 0.01 && furthest <= 0.0301, "the shake is visible and bounded");
+    check(shaken(still, 1, strokes.size(), 0).x == still.x, "no shake leaves the view alone");
+    const Analysis flawed = analyse(film(strokes, {still}, 1.3, hd, {1, 4}), {});
+    check(flawed.corners.size() == 4 && flawed.cursor > 0, "a shaken and blurred sonogram is found");
+    cv::minMaxLoc(flawed.sonogram.col(flawed.cursor), nullptr, &brightest, nullptr, &at);
+    check(std::abs(at.y - band) <= 2, "its line is read at its band");
+
     const auto file = std::filesystem::temp_directory_path() / std::filesystem::path(u8"audio2dreader_\u00e9t\u00e9.mp4");
     std::filesystem::remove(file);
     std::atomic<int> written;
-    check(writeVideo(file, strokes, {{0, 0.2f}, {0.5, 0.8f}}, hd, 30, written), "a video is written");
+    check(writeVideo(file, strokes, {{0, 0.2f}, {0.5, 0.8f}}, {}, hd, 30, written), "a video is written");
     Video video;
     const auto name = file.u8string();
     video.open({name.begin(), name.end()});
@@ -155,6 +169,6 @@ int main() {
     check(video.loaded() == 16 && std::abs(video.fps() - 30) < 0.1, "it holds every frame");
     const Analysis last = analyse(video.frame(15), {});
     check(std::abs(last.cursor - 0.8 * last.sonogram.cols) < 4, "its last frame shows the last key");
-    check(!writeVideo(file, strokes, scan, hd, 30, written), "an existing file is not overwritten");
+    check(!writeVideo(file, strokes, scan, {}, hd, 30, written), "an existing file is not overwritten");
     std::filesystem::remove(file);
 }

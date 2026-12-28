@@ -86,6 +86,7 @@ struct Studio {
     std::filesystem::path source;
     cv::Mat sonogram;
     std::vector<CameraKey> keys;
+    Flaws flaws;
     double time = 0;
     bool playing = false;
     int size = 1, rate = 0;
@@ -133,7 +134,7 @@ struct Studio {
             refresh = true;
         }
         if (!refresh) return;
-        preview.upload(film(sonogram, cameraAt(keys, time), frame()));
+        preview.upload(film(sonogram, keys, time, frame(), flaws));
         refresh = false;
     }
 
@@ -145,8 +146,8 @@ struct Studio {
         }
         outcome = 1;
         written = 0;
-        writer = std::jthread([this, path = target, image = sonogram, motion = keys, area = frame(), rate = fps()](std::stop_token stop) {
-            const bool ok = writeVideo(path, image, motion, area, rate, written, stop);
+        writer = std::jthread([this, path = target, image = sonogram, motion = keys, flaws = flaws, area = frame(), rate = fps()](std::stop_token stop) {
+            const bool ok = writeVideo(path, image, motion, flaws, area, rate, written, stop);
             outcome = ok ? 2 : stop.stop_requested() ? 0 : 3;
         });
     }
@@ -621,6 +622,11 @@ void drawStudioPanel(App& app) {
         view.zoom = zoom / 100;
         editKey(studio, view);
     }
+
+    ImGui::SeparatorText("Whole video");
+    float shake = studio.flaws.shake * 100;
+    if (ImGui::SliderFloat("Shake", &shake, 0, 100, "%.0f %%", clamp)) studio.flaws.shake = shake / 100, studio.refresh = true;
+    studio.refresh |= ImGui::SliderFloat("Blur", &studio.flaws.blur, 0, 10, "%.1f px", clamp);
     ImGui::PopItemWidth();
 
     ImGui::SeparatorText("Export");

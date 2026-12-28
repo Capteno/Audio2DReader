@@ -49,16 +49,34 @@ cv::Mat cameraView(const CameraKey& key, cv::Size sonogram, cv::Size frame) {
     return cv::Mat(lens * flat * centre);
 }
 
-cv::Mat film(const cv::Mat& sonogram, const CameraKey& key, cv::Size frame) {
+CameraKey shaken(CameraKey key, double time, cv::Size sonogram, float shake) {
+    // A slow sway and a faster tremor, at rates that never line up.
+    const auto wave = [&](double phase) {
+        const double t = 2 * CV_PI * time;
+        return float(0.5 * std::sin(0.9 * t + phase) + 0.3 * std::sin(2.3 * t + 2 * phase) + 0.2 * std::sin(5.1 * t + 3 * phase));
+    };
+    const float reach = 0.03f * shake / key.zoom;  // up to 3 % of the height of the frame
+    key.x += reach * wave(1) * sonogram.height / sonogram.width;
+    key.y += reach * wave(2);
+    key.rotation += 2 * shake * wave(3);
+    return key;
+}
+
+cv::Mat film(const cv::Mat& sonogram, const CameraKey& key, cv::Size frame, float blur) {
     cv::Mat image;
     cv::warpPerspective(sonogram, image, cameraView(key, sonogram.size(), frame), frame, cv::INTER_LINEAR,
                         cv::BORDER_CONSTANT, cv::Scalar::all(255));
+    if (blur > 0) cv::GaussianBlur(image, image, {}, blur * frame.height / 1080);
     cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
     return image;
 }
 
+cv::Mat film(const cv::Mat& sonogram, const std::vector<CameraKey>& keys, double time, cv::Size frame, const Flaws& flaws) {
+    return film(sonogram, shaken(cameraAt(keys, time), time, sonogram.size(), flaws.shake), frame, flaws.blur);
+}
+
 bool writeVideo(const std::filesystem::path& path, const cv::Mat& sonogram, const std::vector<CameraKey>& keys,
-                cv::Size frame, int fps, std::atomic<int>& written, std::stop_token stop) {
+                const Flaws& flaws, cv::Size frame, int fps, std::atomic<int>& written, std::stop_token stop) {
     namespace fs = std::filesystem;
     // The Windows encoder does not take accents in paths, so the file gets its name once complete.
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -72,7 +90,7 @@ bool writeVideo(const std::filesystem::path& path, const cv::Mat& sonogram, cons
         const int count = int(std::lround(keys.back().time * fps)) + 1;
         ok = writer.isOpened();
         for (written = 0; ok && written < count; ++written) {
-            writer.write(film(sonogram, cameraAt(keys, double(written) / fps), frame));
+            writer.write(film(sonogram, keys, double(written) / fps, frame, flaws));
             ok = !stop.stop_requested();
         }
     } catch (const std::exception&) {
