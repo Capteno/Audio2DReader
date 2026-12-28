@@ -154,6 +154,16 @@ int main() {
         cv::perspectiveTransform(column, column, cameraView(pose, beats.size(), hd).inv());
         check(std::abs(column[0].x - column[1].x) < 2, "its strokes stand upright");
     }
+    for (const float turn : {-7.f, 7.f}) {  // a corner of the frame hides more than half of the top, even over the cursor
+        const CameraKey pose{0, turn < 0 ? 0.85f : 0.15f, 0.72f, 0.75f, turn};
+        const Analysis seen = analyse(film(beats, pose, hd), {});
+        check(seen.cursor >= 0 && seen.cursorTop.y < 0, "a sonogram over a corner of the frame is read");
+        std::vector<cv::Point2f> column = {seen.cursorTop, seen.cursorBottom};
+        cv::perspectiveTransform(column, column, cameraView(pose, beats.size(), hd).inv());
+        check(std::abs(column[0].y) < 3 && std::abs(column[1].y - kMelBands) < 3, "its notes keep their pitch");
+        check(std::abs(column[0].x - column[1].x) < 2, "its columns do not lean");
+        check(seen.mel.at<float>(0) == 0, "what is out of the frame is silent");
+    }
     for (const float x : {0.01f, 0.99f}) {
         const Analysis seen = analyse(film(beats, {{0, x, 0.5f, 0.75f, 1}}, 0, hd, {0, 3, 0, 15}), {});
         check(seen.cursor >= 0, "a sonogram with one side near the centre is read");

@@ -8,11 +8,13 @@ namespace {
 constexpr int kPoints = 80;  // per side
 
 // Fits the line that most points agree on, trying every pair. Returns the number of points that agree.
-int fitSide(const std::vector<cv::Point2f>& points, float tolerance, cv::Vec4f& side) {
+// A top or a bottom runs `across`: the points that a neighbouring side adds at its end cannot win.
+int fitSide(const std::vector<cv::Point2f>& points, bool across, float tolerance, cv::Vec4f& side) {
     std::vector<cv::Point2f> best, votes;
     for (size_t i = 0; i < points.size(); ++i)
         for (size_t j = i + 1; j < points.size(); ++j) {
             const cv::Point2f along = points[j] - points[i];
+            if (std::abs(along.x) > std::abs(along.y) != across) continue;
             const float reach = tolerance * float(cv::norm(along));
             votes.clear();
             for (const auto& point : points)
@@ -173,7 +175,7 @@ std::vector<cv::Point2f> findQuad(const std::vector<cv::Point>& contour) {
 
 // Refits each side to the outermost points of the contour, so that a notch or a spur does not move the corners.
 std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point>& contour, cv::Size frame,
-                                        const std::vector<cv::Point2f>& quad) {
+                                        const std::vector<cv::Point2f>& quad, bool (&cut)[4]) {
     const cv::Rect box = cv::boundingRect(contour);
     std::vector<int> top(box.width, frame.height), bottom(box.width, -1), left(box.height, frame.width), right(box.height, -1);
     for (const auto& point : contour) {
@@ -185,19 +187,22 @@ std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point>& contour, c
     }
 
     cv::Vec4f sides[4];  // direction, point
-    bool cut[4] = {};
     for (int side = 0; side < 4; ++side) {
         const bool across = side % 2 == 0;
         const auto& outermost = side == 0 ? top : side == 1 ? right : side == 2 ? bottom : left;
         const int last = (across ? frame.height : frame.width) - 1;
+        std::vector<int> visible;
+        for (int at = 0; at < int(outermost.size()); ++at)
+            if (outermost[at] > 3 && outermost[at] < last - 3) visible.push_back(at);  // or it is the edge of the frame
         std::vector<cv::Point2f> points;
-        for (int i = 0; i < kPoints; ++i) {
-            const int at = int((i + 0.5f) * outermost.size() / kPoints), value = outermost[at];
-            if (value <= 3 || value >= last - 3) continue;  // the edge of the frame, not of the sonogram
+        for (int i = 0; i < kPoints && !visible.empty(); ++i) {
+            const int at = visible[size_t((i + 0.5f) * visible.size() / kPoints)], value = outermost[at];
             points.push_back(across ? cv::Point2f(float(box.x + at), float(value)) : cv::Point2f(float(value), float(box.y + at)));
         }
-        cut[side] = points.size() < kPoints / 2;
-        if (!cut[side] && fitSide(points, 1.5f, sides[side]) >= int(points.size()) / 2) continue;
+        // A tenth of the top or the bottom is enough to extend it. Where the frame cuts a column, a bright stroke can pass for
+        // a short side.
+        cut[side] = visible.size() < outermost.size() / (across ? 10 : 2) || fitSide(points, across, 1.5f, sides[side]) < kPoints / 2;
+        if (!cut[side]) continue;
         const cv::Point2f from = quad[side], along = quad[(side + 1) % 4] - from;
         sides[side] = {along.x, along.y, from.x, from.y};
     }
@@ -216,13 +221,13 @@ std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point>& contour, c
 }
 
 // Moves each side to the strongest dark-to-light step within `reach` pixels.
-std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::Point2f>& quad, float reach) {
+std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::Point2f>& quad, const bool (&cut)[4], float reach) {
     constexpr float kStep = 0.5f;
     const int depth = int(2 * reach / kStep) + 1;
     const cv::Point2f centre = (quad[0] + quad[1] + quad[2] + quad[3]) / 4;
 
     cv::Vec4f sides[4];  // direction, point
-    bool found[4] = {}, cut[4] = {};
+    bool found[4] = {};
     for (int side = 0; side < 4; ++side) {
         const cv::Point2f from = quad[side], along = quad[(side + 1) % 4] - from, middle = from + along / 2;
         const cv::Point2f direction = along / float(cv::norm(along));
@@ -230,15 +235,20 @@ std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::P
         if (outward.dot(middle - centre) < 0) outward = -outward;
         sides[side] = {direction.x, direction.y, middle.x, middle.y};
 
-        // The sonogram runs out of the frame here: there is no edge to find.
-        const cv::Point2f beyond = middle + outward * reach;
-        cut[side] = !cv::Rect2f(0, 0, gray.cols - 1.f, gray.rows - 1.f).contains(beyond);
         if (cut[side]) continue;
+
+        // Only the part in view has an edge to find.
+        const cv::Rect2f inside(reach, reach, gray.cols - 2 * reach, gray.rows - 2 * reach);
+        std::vector<cv::Point2f> places;
+        for (int i = 0; i < 10 * kPoints; ++i)
+            if (const cv::Point2f place = from + along * (0.05f + 0.9f * i / (10 * kPoints - 1)); inside.contains(place)) places.push_back(place);
+        if (places.size() < kPoints / 2) continue;
+        const auto place = [&](int i) { return places[i * (places.size() - 1) / (kPoints - 1)]; };
 
         cv::Mat map(kPoints, depth, CV_32FC2), profiles, steps;
         for (int i = 0; i < kPoints; ++i)
             for (int j = 0; j < depth; ++j)
-                map.at<cv::Point2f>(i, j) = from + along * (0.05f + 0.9f * i / (kPoints - 1)) + outward * (j * kStep - reach);
+                map.at<cv::Point2f>(i, j) = place(i) + outward * (j * kStep - reach);
         cv::remap(gray, profiles, map, {}, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
         profiles.convertTo(profiles, CV_32F);
         cv::GaussianBlur(profiles, profiles, {5, 1}, 0);
@@ -252,10 +262,10 @@ std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::P
             if (step < 10 || at.x == 0 || at.x == depth - 1) continue;
             const float* s = steps.ptr<float>(i) + at.x;
             const float peak = (s[-1] - s[1]) / (2 * (s[-1] - 2 * s[0] + s[1]) - 1e-6f);
-            edge.push_back(from + along * (0.05f + 0.9f * i / (kPoints - 1)) + outward * ((at.x + peak) * kStep - reach));
+            edge.push_back(place(i) + outward * ((at.x + peak) * kStep - reach));
         }
         const cv::Vec4f rough = sides[side];
-        found[side] = fitSide(edge, reach / 4, sides[side]) >= kPoints / 3;
+        found[side] = fitSide(edge, side % 2 == 0, reach / 4, sides[side]) >= kPoints / 3;
         if (!found[side]) sides[side] = rough;
     }
 
@@ -339,10 +349,11 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
         [](auto& x, auto& y) { return cv::contourArea(x) < cv::contourArea(y); });
     if (cv::contourArea(a.contour) < 0.02 * small.total()) return a;
 
-    auto quad = straightenQuad(a.contour, small.size(), findQuad(a.contour));
+    bool cut[4] = {};  // sides out of the frame
+    auto quad = straightenQuad(a.contour, small.size(), findQuad(a.contour), cut);
     for (auto& corner : quad) corner *= scale;
     for (auto& point : a.contour) point *= scale;
-    quad = refineQuad(gray, quad, 6 * scale);
+    quad = refineQuad(gray, quad, cut, 6 * scale);
     const float width = (quad[1].x + quad[2].x - quad[0].x - quad[3].x) / 2;
     const float height = (quad[2].y + quad[3].y - quad[0].y - quad[1].y) / 2;
     if (width < 8 || height < 8) return a;
@@ -360,6 +371,10 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     image.convertTo(image, CV_32F);
     cv::normalize(image, image, 0, 255, cv::NORM_MINMAX);
     image = denoise(image, s);
+    // What the frame does not show is silent.
+    cv::Mat hidden;
+    cv::warpPerspective(cv::Mat::zeros(gray.size(), CV_8U), hidden, toFlat, image.size(), cv::INTER_NEAREST, cv::BORDER_CONSTANT, 255);
+    image.setTo(0, hidden);
     image.convertTo(a.sonogram, CV_8U);
 
     const float centreY = (quad[0].y + quad[1].y + quad[2].y + quad[3].y) / 4;
