@@ -34,7 +34,6 @@
 
 namespace {
 
-constexpr ImU32 kBack = IM_COL32(10, 11, 13, 255);  // behind the images
 ImFont* titleFont = nullptr;
 
 // Flat greys and one accent, kept for what is selected or comes next.
@@ -534,7 +533,6 @@ struct App {
 void drawHint(ImVec2 area, const char* text) {
     const ImVec2 origin = ImGui::GetCursorScreenPos(), size = ImGui::CalcTextSize(text);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(origin, ImVec2(origin.x + area.x, origin.y + area.y), kBack, ImGui::GetStyle().ChildRounding);
     draw->AddText(ImVec2(origin.x + (area.x - size.x) / 2, origin.y + (area.y - size.y) / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
 }
 
@@ -544,7 +542,6 @@ void drawSheet(const Drawing& drawing, ImVec2 area) {
     const ImVec2 size(drawing.image.cols * scale, drawing.image.rows * scale), cursor = ImGui::GetCursorScreenPos();
     const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), kBack, ImGui::GetStyle().ChildRounding);
     draw->AddImage(ImTextureID(drawing.preview.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
     if (drawing.playhead < drawing.from || drawing.playhead > drawing.to) return;
     const float along = (drawing.playhead - drawing.from) / (drawing.to - drawing.from);
@@ -584,7 +581,6 @@ void drawImage(App& app, ImVec2 area) {
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), kBack, ImGui::GetStyle().ChildRounding);
     draw->AddImage(ImTextureID(app.image.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
     const auto at = [&](auto point) { return ImVec2(origin.x + point.x * scale, origin.y + point.y * scale); };
     draw->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
@@ -608,7 +604,6 @@ void drawTape(const App& app, ImVec2 area) {
     const float middle = origin.x + area.x / 2;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (app.analysis.sonogram.empty()) return drawHint(area, "No sonogram in this frame");
-    draw->AddRectFilled(origin, end, kBack, ImGui::GetStyle().ChildRounding);
     const float scale = area.y / app.sonogram.height;
     const float left = middle - (app.analysis.centre + 0.5f) * scale;
     draw->PushClipRect(origin, end, true);
@@ -786,7 +781,6 @@ void drawPreview(Studio& studio, ImVec2 area) {
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), kBack, ImGui::GetStyle().ChildRounding);
     ImGui::SetCursorScreenPos(origin);
     ImGui::InvisibleButton("preview", size);
     const float centre = origin.x + size.x / 2;
