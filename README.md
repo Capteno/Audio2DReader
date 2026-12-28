@@ -43,7 +43,7 @@ The side panel sets the speed and volume, shows the detection steps, and exposes
 
 ## Film a sonogram without a phone
 
-**Film a sonogram...** makes a video of a sonogram image, or directly of a sound, as if a phone moved over it. It starts with a scan at the original tempo. To change the motion, pick a time on the timeline and frame the view: position, zoom, rotation and tilt are stored together as a key, and the camera moves smoothly between keys. Shake, blur and motion blur make the whole video look filmed by hand. The video is saved as MP4 next to the source.
+**Film a sonogram...** makes a video of a sonogram image, or directly of a sound, as if a phone moved over it. It starts with a scan at the original tempo. To change the motion, pick a time on the timeline and frame the view: position, zoom, rotation and tilt are stored together as a key, and the camera moves smoothly between keys. Shake, blur, motion blur, noise and shadow make the whole video look filmed by hand. The video is saved as MP4 next to the source.
 
 ## Limits
 

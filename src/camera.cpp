@@ -91,6 +91,16 @@ cv::Mat film(const cv::Mat& sonogram, const std::vector<CameraKey>& keys, double
     for (int i = 0; i < count; ++i) cv::accumulate(greyView(sonogram, view((i + 0.5) / count), frame), sum);
     sum.convertTo(image, CV_8U, 1.0 / count);
     if (flaws.blur > 0) cv::GaussianBlur(image, image, {}, flaws.blur * frame.height / 1080);
+    if (flaws.noise > 0 || flaws.shadow > 0) {
+        cv::Mat grain = cv::Mat::zeros(frame, CV_32F);
+        cv::RNG(uint64(std::llround(time * 1e6)) + 1).fill(grain, cv::RNG::NORMAL, 0, flaws.noise);
+        for (int y = 0; y < frame.height; ++y)
+            for (int x = 0; x < frame.width; ++x) {
+                const float light = 1 - 0.7f * flaws.shadow * (x / right + y / bottom) / 2;
+                uchar& pixel = image.at<uchar>(y, x);
+                pixel = cv::saturate_cast<uchar>(pixel * light + grain.at<float>(y, x));
+            }
+    }
     cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
     return image;
 }

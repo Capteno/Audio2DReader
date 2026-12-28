@@ -21,6 +21,8 @@ struct Flaws {
     float shake = 0;  // 0 to 1
     float blur = 0;   // radius in pixels of a 1080p frame
     float exposure = 0;  // seconds during which each frame gathers light, which smears what moves
+    float noise = 0;     // spread of the grain, in grey levels
+    float shadow = 0;    // 0 to 1, darkens towards the bottom right corner
 };
 
 // Smooth motion between keys sorted by time. It never overshoots a key, and is steady between two keys alone.

@@ -170,6 +170,19 @@ int main() {
     check(std::abs(smear(pan) - travel) <= 2, "a moving edge is smeared");
     check(smear(rest) <= 1, "a still edge stays sharp");
 
+    const auto patch = [&](double time, float noise, float shadow, cv::Point corner) {
+        cv::Mat grey;
+        cv::cvtColor(film(strokes, rest, time, hd, {0, 0, 0, noise, shadow}), grey, cv::COLOR_BGR2GRAY);
+        return grey(cv::Rect(corner, cv::Size(60, 60))).clone();
+    };
+    const cv::Point lit(0, 0), dark(hd.width - 60, hd.height - 60);
+    check(cv::mean(patch(0, 0, 1, lit))[0] > 245 && std::abs(cv::mean(patch(0, 0, 1, dark))[0] - 0.3 * 255) < 8, "a corner is in the shadow");
+    cv::Scalar mean, spread;
+    cv::meanStdDev(patch(0, 10, 1, dark), mean, spread);
+    check(std::abs(spread[0] - 10) < 1, "the grain has the right strength");
+    check(cv::norm(patch(0, 10, 1, dark), patch(0, 10, 1, dark)) == 0 && cv::norm(patch(0, 10, 1, dark), patch(0.1, 10, 1, dark)) > 0,
+          "the grain changes with time only");
+
     const auto file = std::filesystem::temp_directory_path() / std::filesystem::path(u8"audio2dreader_\u00e9t\u00e9.mp4");
     std::filesystem::remove(file);
     std::atomic<int> written;

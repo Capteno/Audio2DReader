@@ -630,6 +630,9 @@ void drawStudioPanel(App& app) {
     float exposure = studio.flaws.exposure * 1000;
     if (ImGui::SliderFloat("Motion blur", &exposure, 0, 33, "%.0f ms", clamp)) studio.flaws.exposure = exposure / 1000, studio.refresh = true;
     ImGui::SetItemTooltip("Exposure time of each frame: the faster the phone moves, the more it smears");
+    studio.refresh |= ImGui::SliderFloat("Noise", &studio.flaws.noise, 0, 50, "%.0f", clamp);
+    float shadow = studio.flaws.shadow * 100;
+    if (ImGui::SliderFloat("Shadow", &shadow, 0, 100, "%.0f %%", clamp)) studio.flaws.shadow = shadow / 100, studio.refresh = true;
     ImGui::PopItemWidth();
 
     ImGui::SeparatorText("Export");
