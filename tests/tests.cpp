@@ -144,6 +144,14 @@ int main() {
         std::printf("the phone points at %.3f, the reader reads %.3f\n", pose.x, (seen.cursor + 0.5) / seen.sonogram.cols);
         check(std::abs((seen.cursor + 0.5) / seen.sonogram.cols - pose.x) < 0.01, "the reader is where the phone points");
     }
+    for (const float x : {0.2f, 0.8f}) {
+        const CameraKey pose{0, x, 0.5f, 0.9f, 3, 12, 12};
+        const Analysis seen = analyse(film(strokes, pose, hd), {});
+        check(seen.cursor >= 0, "a sonogram cut on one side is read");
+        std::vector<cv::Point2f> column = {seen.cursorTop, seen.cursorBottom};
+        cv::perspectiveTransform(column, column, cameraView(pose, strokes.size(), hd).inv());
+        check(std::abs(column[0].x - column[1].x) < 2, "its columns do not lean");
+    }
 
     // The hand moves the view by a few pixels, never the same way twice. Blur keeps a line at its band.
     const CameraKey still{0, 0.5f, 0.5f, 0.6f};

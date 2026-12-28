@@ -1,4 +1,5 @@
 #include "camera.h"
+#include "sonogram.h"
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 #include <algorithm>
@@ -43,8 +44,8 @@ cv::Mat cameraView(const CameraKey& key, cv::Size sonogram, cv::Size frame) {
     // Pixel centres are whole numbers, so the sonogram starts at -0.5.
     const double scale = key.zoom * frame.height / sonogram.height;
     const cv::Matx33d centre(scale, 0, -scale * (key.x * sonogram.width - 0.5), 0, scale, -scale * (key.y * sonogram.height - 0.5), 0, 0, 1);
-    // The paper is at depth zero, `focal` away from the phone. The angle of view, 53 degrees, is close to a phone's.
-    const double focal = frame.width;
+    // The paper is at depth zero, `focal` away from the phone.
+    const double focal = kFocal * frame.width;
     const cv::Matx33d flat(turn(0, 0), turn(0, 1), 0, turn(1, 0), turn(1, 1), 0, turn(2, 0), turn(2, 1), focal);
     const cv::Matx33d lens(focal, 0, (frame.width - 1) / 2.0, 0, focal, (frame.height - 1) / 2.0, 0, 0, 1);
     return cv::Mat(lens * flat * centre);

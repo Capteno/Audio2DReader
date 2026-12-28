@@ -36,6 +36,23 @@ std::vector<cv::Point2f> intersect(const cv::Vec4f (&sides)[4]) {
     return quad;
 }
 
+// Turns the left or right side that is out of view towards the point where all columns meet, given by the three other sides.
+void completeSide(cv::Vec4f (&sides)[4], int missing, cv::Size frame) {
+    // In units of the focal length, points are rays from the lens.
+    const float focal = kFocal * std::max(frame.width, frame.height);
+    const auto ray = [&](const cv::Vec4f& side) {
+        return cv::Point3f((side[2] - (frame.width - 1) / 2.f) / focal, (side[3] - (frame.height - 1) / 2.f) / focal, 1);
+    };
+    const auto plane = [&](const cv::Vec4f& side) { return ray(side).cross({side[0], side[1], 0}); };
+    const cv::Point3f rows = plane(sides[0]).cross(plane(sides[2]));
+    const cv::Point3f columns = plane(sides[4 - missing]).cross(rows);  // square to the rows on the paper
+    const cv::Point3f along = columns - ray(sides[missing]) * columns.z;
+    const float length = std::hypot(along.x, along.y);
+    if (length == 0) return;
+    sides[missing][0] = along.x / length;
+    sides[missing][1] = along.y / length;
+}
+
 std::vector<cv::Point2f> findQuad(const std::vector<cv::Point>& contour) {
     std::vector<cv::Point2f> quad;
     const double length = cv::arcLength(contour, true);
@@ -70,7 +87,7 @@ std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point>& contour, c
     }
 
     cv::Vec4f sides[4];  // direction, point
-    bool cut[4] = {};
+    bool fitted[4] = {}, cut[4] = {};
     for (int side = 0; side < 4; ++side) {
         const bool across = side % 2 == 0;
         const auto& outermost = side == 0 ? top : side == 1 ? right : side == 2 ? bottom : left;
@@ -81,18 +98,21 @@ std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point>& contour, c
             if (value <= 3 || value >= last - 3) continue;  // the edge of the frame, not of the sonogram
             points.push_back(across ? cv::Point2f(float(box.x + at), float(value)) : cv::Point2f(float(value), float(box.y + at)));
         }
-        if (fitSide(points, 1.5f, sides[side]) >= kPoints / 2) continue;
         cut[side] = points.size() < kPoints / 2;
+        fitted[side] = !cut[side] && fitSide(points, 1.5f, sides[side]) >= int(points.size()) / 2;
+        if (fitted[side]) continue;
         const cv::Point2f from = quad[side], along = quad[(side + 1) % 4] - from;
         sides[side] = {along.x, along.y, from.x, from.y};
     }
 
-    // The frame cuts the sonogram along a column, which is square to the top and the bottom.
+    // The frame cuts the sonogram along a column, roughly square to the top and the bottom.
     const cv::Point2f a(sides[0][0], sides[0][1]), b(sides[2][0], sides[2][1]);
     const cv::Point2f row = a / (cv::norm(a) * (a.x < 0 ? -1 : 1)) + b / (cv::norm(b) * (b.x < 0 ? -1 : 1));
     const float middle = box.y + box.height / 2.f;
     if (cut[1]) sides[1] = {-row.y, row.x, frame.width - 1.f, middle};
     if (cut[3]) sides[3] = {-row.y, row.x, 0, middle};
+    if (cut[1] && fitted[3]) completeSide(sides, 1, frame);
+    if (cut[3] && fitted[1]) completeSide(sides, 3, frame);
 
     const auto straight = intersect(sides);
     return straight.empty() || !cv::isContourConvex(straight) ? quad : straight;
@@ -105,6 +125,7 @@ std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::P
     const cv::Point2f centre = (quad[0] + quad[1] + quad[2] + quad[3]) / 4;
 
     cv::Vec4f sides[4];  // direction, point
+    bool found[4] = {};
     for (int side = 0; side < 4; ++side) {
         const cv::Point2f from = quad[side], along = quad[(side + 1) % 4] - from, middle = from + along / 2;
         const cv::Point2f direction = along / float(cv::norm(along));
@@ -136,8 +157,10 @@ std::vector<cv::Point2f> refineQuad(const cv::Mat& gray, const std::vector<cv::P
             edge.push_back(from + along * (0.05f + 0.9f * i / (kPoints - 1)) + outward * ((at.x + peak) * kStep - reach));
         }
         const cv::Vec4f rough = sides[side];
-        if (fitSide(edge, reach / 4, sides[side]) < kPoints / 3) sides[side] = rough;
+        found[side] = fitSide(edge, reach / 4, sides[side]) >= kPoints / 3;
+        if (!found[side]) sides[side] = rough;
     }
+    if (found[0] && found[2] && found[1] != found[3]) completeSide(sides, found[1] ? 3 : 1, gray.size());
 
     const auto refined = intersect(sides);
     if (refined.empty()) return quad;

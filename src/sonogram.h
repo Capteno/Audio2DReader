@@ -3,6 +3,7 @@
 #include <vector>
 
 constexpr int kMelBands = 256;
+constexpr float kFocal = 0.8f;  // focal length of a phone filming, in longer sides of the frame: it sees 64 degrees
 
 struct Settings {
     int   thresholdOffset = 0;    // added to the Otsu threshold
