@@ -151,7 +151,6 @@ struct App {
     double position = 0;  // in frames
     int direction = 0;    // -1 backward, 0 paused, 1 forward
     float speed = 1;
-    bool holdSound = false;
 
     int shown = -1;
     bool refresh = false;
@@ -166,7 +165,16 @@ struct App {
     Analysis analysis;
     Texture image, sonogram;
 
+    // Also needed before anything that stops the updates, which would hold the last note.
+    void pause() {
+        direction = 0;
+        soundUntil = 0;
+        sounding = false;
+        speaker.synth.setTarget({}, 0.05);
+    }
+
     void open(const std::string& path) {
+        pause();
         video.open(path);
         const auto* bytes = reinterpret_cast<const char8_t*>(path.c_str());
         name = utf8(std::filesystem::path(bytes).filename());
@@ -212,7 +220,7 @@ struct App {
             if (!analysis.sonogram.empty()) sonogram.upload(analysis.sonogram);
         }
 
-        const bool sound = direction != 0 || holdSound || glfwGetTime() < soundUntil;
+        const bool sound = direction != 0 || glfwGetTime() < soundUntil;
         if (sound && (changed || !sounding))
             speaker.synth.setTarget(analysis.mel, 1 / (video.fps() * (direction ? speed : 1)));
         if (!sound && sounding) speaker.synth.setTarget({}, 0.05);
@@ -298,7 +306,6 @@ std::string openStudio(App& app) {
     studio.time = 0;
     studio.playing = false;
     studio.refresh = studio.open = true;
-    app.direction = 0;
     return {};
 }
 
@@ -371,13 +378,21 @@ void drawTransport(App& app) {
 }
 
 void drawPanel(App& app) {
-    if (ImGui::Button("Open video...", ImVec2(-1, 0)))
+    if (ImGui::Button("Open video...", ImVec2(-1, 0))) {
+        app.pause();
         if (const auto path = pickFile(L"Videos\0*.mp4;*.mov;*.avi;*.mkv;*.wmv;*.m4v\0All files\0*.*\0"); !path.empty())
             app.open(utf8(path));
+    }
     ImGui::TextWrapped("%s", app.name.empty() ? "or drop a file on the window" : app.name.c_str());
-    if (ImGui::Button("Sound to sonogram...", ImVec2(-1, 0))) app.message = exportSonogram();
+    if (ImGui::Button("Sound to sonogram...", ImVec2(-1, 0))) {
+        app.pause();
+        app.message = exportSonogram();
+    }
     ImGui::SetItemTooltip("Draws a WAV, MP3 or FLAC file as a PNG image to print and film");
-    if (ImGui::Button("Film a sonogram...", ImVec2(-1, 0))) app.message = openStudio(app);
+    if (ImGui::Button("Film a sonogram...", ImVec2(-1, 0))) {
+        app.pause();
+        app.message = openStudio(app);
+    }
     ImGui::SetItemTooltip("Makes a video of a sonogram image, or of a sound, as if a phone moved over it");
     if (!app.message.empty()) ImGui::TextWrapped("%s", app.message.c_str());
 
@@ -386,7 +401,6 @@ void drawPanel(App& app) {
     ImGui::SliderFloat("Speed", &app.speed, 0.1f, 2, "x %.2f", ImGuiSliderFlags_AlwaysClamp);
     float volume = app.speaker.volume;
     if (ImGui::SliderFloat("Volume", &volume, 0, 2, "%.2f", ImGuiSliderFlags_AlwaysClamp)) app.speaker.volume = volume;
-    ImGui::Checkbox("Hold the sound when paused", &app.holdSound);
     if (!app.speaker.ready) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "No audio device");
 
     ImGui::SeparatorText("View");
