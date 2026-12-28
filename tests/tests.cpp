@@ -154,12 +154,19 @@ int main() {
         cv::perspectiveTransform(column, column, cameraView(pose, beats.size(), hd).inv());
         check(std::abs(column[0].x - column[1].x) < 2, "its strokes stand upright");
     }
-    for (const float x : {0.2f, 0.8f}) {
+    for (const float x : {0.01f, 0.99f}) {
+        const Analysis seen = analyse(film(beats, {{0, x, 0.5f, 0.75f, 1}}, 0, hd, {0, 3, 0, 15}), {});
+        check(seen.cursor >= 0, "a sonogram with one side near the centre is read");
+        const cv::Point2f missing = x < 0.5f ? seen.corners[2] - seen.corners[1] : seen.corners[3] - seen.corners[0];
+        const cv::Point2f along = seen.corners[1] - seen.corners[0];
+        check(std::abs(missing.dot(along)) < 0.03 * cv::norm(missing) * cv::norm(along), "the other side stays upright");
+    }
+    for (const auto& [sheet, x] : {std::pair(strokes, 0.2f), std::pair(beats, 0.1f), std::pair(beats, 0.9f)}) {
         const CameraKey pose{0, x, 0.5f, 0.9f, 3, 12, 12};
-        const Analysis seen = analyse(film(strokes, pose, hd), {});
+        const Analysis seen = analyse(film(sheet, pose, hd), {});
         check(seen.cursor >= 0, "a sonogram cut on one side is read");
         std::vector<cv::Point2f> column = {seen.cursorTop, seen.cursorBottom};
-        cv::perspectiveTransform(column, column, cameraView(pose, strokes.size(), hd).inv());
+        cv::perspectiveTransform(column, column, cameraView(pose, sheet.size(), hd).inv());
         check(std::abs(column[0].x - column[1].x) < 2, "its columns do not lean");
     }
 
