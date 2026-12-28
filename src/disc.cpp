@@ -255,8 +255,7 @@ Analysis analyseDisc(const cv::Mat& bgr, const Settings& s) {
     cv::split(small, channels);
     brightest = cv::max(cv::max(channels[0], channels[1]), channels[2]);
     brightest.convertTo(brightest, CV_32F);
-    const cv::Mat paper = paperLight(brightest);
-    cv::Mat light = brightest / paper;
+    cv::Mat light = brightest / paperLight(brightest);
     cv::GaussianBlur(light, light, {}, 1);
 
     const float dark = std::clamp(0.6f + s.thresholdOffset / 255.f, 0.1f, 0.95f);
@@ -278,7 +277,10 @@ Analysis analyseDisc(const cv::Mat& bgr, const Settings& s) {
         a.rim.push_back(apply(view, onDisc(i / 120.f, 1)));
         a.hole.push_back(apply(view, onDisc(i / 120.f, kHole)));
     }
-    a.sonogram = unroll(gray, paper, view, s);
+    // The disc is read in grey levels, so its paper is too: under a coloured lamp, the brightest channel is lighter.
+    cv::resize(gray, small, small.size(), 0, 0, cv::INTER_AREA);
+    small.convertTo(small, CV_32F);
+    a.sonogram = unroll(gray, paperLight(small), view, s);
 
     const cv::Matx33f back = view.inv();
     const cv::Point2f middle = apply(view, {0, 0});

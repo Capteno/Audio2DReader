@@ -221,6 +221,13 @@ int main() {
         cv::minMaxLoc(analyse(frame, {.shape = shape}).sonogram, nullptr, &paper);
         cv::minMaxLoc(analyse(frame, {.shape = shape, .paperWhite = false}).sonogram, nullptr, &loudest);
         check(paper < 175 && loudest > 250, "white is the paper or the loudest point");
+
+        cv::Mat warm;
+        cv::multiply(frame, cv::Scalar(0.5, 0.8, 1), warm);
+        double tinted;
+        cv::minMaxLoc(analyse(warm, {.shape = shape}).sonogram, nullptr, &tinted);
+        std::printf("a level of %.0f reads %.0f under a yellow lamp\n", paper, tinted);
+        check(std::abs(tinted - paper) < 6, "a yellow lamp does not change the levels");
     }
 
     // The disc: drawn, filmed at an angle in any position, and read where its needle is.
