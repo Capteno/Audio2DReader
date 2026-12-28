@@ -115,6 +115,7 @@ int main() {
     cv::Mat drawn;
     cv::cvtColor(drawSonogram(tone), drawn, cv::COLOR_GRAY2BGR);
     const Analysis read = analyse(drawn, {});
+    check(drawSonogram(tone, 0).size() + cv::Size(120, 120) == drawn.size(), "the margin is a choice");
     check(std::abs(read.sonogram.cols - (6 * kSampleRate / Synth::kHop + 1)) <= 5, "an exported sonogram keeps its length");
     check(cv::countNonZero(read.sonogram.col(read.cursor)) < kMelBands / 4, "a tone stays thin");
     Synth second;

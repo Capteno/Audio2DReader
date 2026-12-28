@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,11 @@ struct Speaker {
     std::atomic<float> volume = 0.7f;
     std::atomic<double> alive = 0;  // last turn of the main loop, which Windows blocks while the window is moved
     float fade = 1;
+
+    // A sound played as it is, next to the synthesis. Its samples must outlive the playback.
+    std::mutex mutex;
+    const float* clip = nullptr;
+    size_t clipAt = 0, clipEnd = 0;
     ma_device device{};
     bool ready = false;
 
@@ -70,14 +76,28 @@ struct Speaker {
             auto* samples = static_cast<float*>(out);
             self->synth.render(samples, int(count));
             const float target = glfwGetTime() - self->alive < 0.2 ? 1.f : 0.f;
+            std::lock_guard lock(self->mutex);
             for (ma_uint32 i = 0; i < count; ++i) {
                 self->fade += (target - self->fade) * 0.005f;
-                samples[i] = std::tanh(samples[i] * self->volume / 35) * self->fade;  // 35: usual level of a sonogram
+                samples[i] = std::tanh(samples[i] * self->volume / 35);  // 35: usual level of a sonogram
+                if (self->clip && target > 0 && self->clipAt < self->clipEnd) samples[i] += self->clip[self->clipAt++] * self->volume;
+                samples[i] *= self->fade;
             }
         };
         ready = ma_device_init(nullptr, &config, &device) == MA_SUCCESS && ma_device_start(&device) == MA_SUCCESS;
     }
     ~Speaker() { ma_device_uninit(&device); }
+
+    void play(const float* samples, size_t from, size_t to) {
+        std::lock_guard lock(mutex);
+        clip = samples;
+        clipAt = from;
+        clipEnd = to;
+    }
+    std::pair<size_t, size_t> progress() {
+        std::lock_guard lock(mutex);
+        return {clipAt, clipEnd};
+    }
 };
 
 enum View { kOriginal, kThreshold, kClosed };
@@ -130,8 +150,12 @@ struct Drawing {
     std::filesystem::path source;
     std::vector<float> sound;
     float from = 0, to = 0;  // part to draw, in seconds
-    float anchor = 0;        // where the selection started
-    cv::Mat image;           // with its margin
+    float anchor = 0;        // where the mouse was pressed
+    bool dragged = false;
+    int margin = 60;         // in pixels
+    cv::Mat bare, image;     // without and with its margin
+    float playhead = 0;      // in seconds
+    bool playing = false;
     Texture preview, overview;
     bool refresh = false;
     std::string message;
@@ -150,14 +174,24 @@ struct Drawing {
         from = 0;
         to = duration();
         draw();
-        show(overview, withoutMargin(image));
+        show(overview, bare);
+        playhead = 0;
     }
     void draw() {
-        const auto at = [&](float time) { return sound.begin() + std::min(sound.size(), size_t(time * kSampleRate + 0.5f)); };
-        image = drawSonogram({at(from), at(to)});
-        show(preview, image);
+        bare = drawSonogram({sound.begin() + sample(from), sound.begin() + sample(to)}, 0);
         refresh = false;
+        addMargin();
+    }
+    void addMargin() {
+        cv::copyMakeBorder(bare, image, margin, margin, margin, margin, cv::BORDER_CONSTANT, 255);
+        show(preview, image);
         message.clear();
+    }
+    size_t sample(float time) const { return std::min(sound.size(), size_t(time * kSampleRate + 0.5f)); }
+    void select(float start, float end) {
+        from = std::clamp(start, 0.f, duration() - shortest());
+        to = std::clamp(end, from + shortest(), duration());
+        refresh = true;
     }
     // Long sounds are wider than what graphics cards accept.
     static void show(Texture& texture, const cv::Mat& image) {
@@ -325,6 +359,31 @@ struct App {
         soundUntil = 0;
         sounding = false;
         speaker.synth.setTarget({}, 0.05);
+        drawing.playing = false;
+        speaker.play(nullptr, 0, 0);
+    }
+
+    void playSound(float from, float to) {
+        drawing.playing = true;
+        drawing.playhead = from;
+        speaker.play(drawing.sound.data(), drawing.sample(from), drawing.sample(to));
+    }
+    void seekSound(float time) {
+        const float end = float(speaker.progress().second) / kSampleRate;
+        if (drawing.playing) playSound(time, time < end ? end : drawing.duration());
+        else drawing.playhead = time;
+    }
+    void toggleSound() {
+        if (drawing.playing) pause();
+        else playSound(drawing.playhead < drawing.duration() - 0.01f ? drawing.playhead : 0, drawing.duration());
+    }
+    void updateDrawing() {
+        if (drawing.playing) {
+            const auto [at, end] = speaker.progress();
+            drawing.playhead = float(at) / kSampleRate;
+            drawing.playing = at < end;
+        }
+        if (drawing.refresh && !ImGui::IsAnyMouseDown()) drawing.draw();
     }
 
     // Every tab keeps its work, but only the one in view plays.
@@ -337,6 +396,7 @@ struct App {
 
     // Sends a file to the step that takes it.
     void openAny(const std::filesystem::path& path) {
+        pause();
         std::string extension = utf8(path.extension());
         for (char& c : extension) c = char(std::tolower(static_cast<unsigned char>(c)));
         const auto is = [&](auto... known) { return ((extension == known) || ...); };
@@ -433,31 +493,36 @@ void drawSheet(const Drawing& drawing, ImVec2 area) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), IM_COL32_BLACK);
     draw->AddImage(ImTextureID(drawing.preview.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
+    if (drawing.playhead < drawing.from || drawing.playhead > drawing.to) return;
+    const float along = (drawing.playhead - drawing.from) / (drawing.to - drawing.from);
+    const float x = origin.x + (drawing.margin + along * drawing.bare.cols) * scale, top = origin.y + drawing.margin * scale;
+    draw->AddLine(ImVec2(x, top), ImVec2(x, top + drawing.bare.rows * scale), IM_COL32(255, 70, 70, 255), 2);
 }
 
 // The whole sound, where the mouse selects the part to draw.
-void drawSelection(Drawing& drawing, ImVec2 area) {
+void drawSelection(App& app, ImVec2 area) {
+    Drawing& drawing = app.drawing;
     const ImVec2 origin = ImGui::GetCursorScreenPos(), end(origin.x + area.x, origin.y + area.y);
     ImGui::InvisibleButton("selection", area);
-    ImGui::SetItemTooltip("Drag to draw a part of the sound, click to draw it all");
+    ImGui::SetItemTooltip("Click to move the cursor, drag to choose the part to draw");
     const float when = std::clamp((ImGui::GetIO().MousePos.x - origin.x) / area.x, 0.f, 1.f) * drawing.duration();
-    const auto select = [&](float from, float to) {
-        drawing.from = from;
-        drawing.to = to;
-        drawing.refresh = true;
-    };
-    if (ImGui::IsItemActivated()) {
-        drawing.anchor = when;
-        select(0, drawing.duration());
+    if (ImGui::IsItemActivated()) drawing.anchor = when;
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
+        drawing.select(std::min(when, drawing.anchor), std::max(when, drawing.anchor));
+        drawing.dragged = true;
     }
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) select(std::min(when, drawing.anchor), std::max(when, drawing.anchor));
-    if (ImGui::IsItemDeactivated() && drawing.to - drawing.from < drawing.shortest()) select(0, drawing.duration());
+    if (ImGui::IsItemDeactivated()) {
+        if (!drawing.dragged) app.seekSound(drawing.anchor);
+        drawing.dragged = false;
+    }
     const float left = origin.x + drawing.from / drawing.duration() * area.x, right = origin.x + drawing.to / drawing.duration() * area.x;
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddImage(ImTextureID(drawing.overview.id), origin, end);
     draw->AddRectFilled(origin, ImVec2(left, end.y), IM_COL32(0, 0, 0, 180));
     draw->AddRectFilled(ImVec2(right, origin.y), end, IM_COL32(0, 0, 0, 180));
     draw->AddRect(ImVec2(left, origin.y), ImVec2(right, end.y), IM_COL32(60, 220, 110, 255), 0.f, 2.f);
+    const float cursor = origin.x + drawing.playhead / drawing.duration() * area.x;
+    draw->AddLine(ImVec2(cursor, origin.y), ImVec2(cursor, end.y), IM_COL32(255, 70, 70, 255), 2);
 }
 
 void drawImage(App& app, ImVec2 area) {
@@ -528,6 +593,32 @@ int drawRow(const char* left, const std::vector<Item>& items, const char* right)
     return pressed;
 }
 
+void drawSoundTransport(App& app) {
+    Drawing& d = app.drawing;
+    float time = d.playhead;
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::SliderFloat("##position", &time, 0, d.duration(), "", ImGuiSliderFlags_NoInput)) app.seekSound(time);
+    char left[64], right[64];
+    std::snprintf(left, sizeof left, "%.2f / %.2f s", d.playhead, d.duration());
+    std::snprintf(right, sizeof right, "%d x %d px", d.image.cols, d.image.rows);
+    switch (drawRow(left, {{"|<", "Start (Home)"}, {"Pause", "Pause (Space)", !d.playing}, {"Play", "Play from the cursor (Space)", d.playing},
+                           {"Play the part", "Play what will be drawn"}, {"Start here", "The part starts at the cursor"},
+                           {"End here", "The part ends at the cursor"}}, right)) {
+        case 0: app.seekSound(0); break;
+        case 1: app.pause(); break;
+        case 2: if (!d.playing) app.toggleSound(); break;
+        case 3: app.playSound(d.from, d.to); break;
+        case 4: d.select(d.playhead, d.playhead < d.to ? d.to : d.duration()); break;
+        case 5: d.select(d.playhead > d.from ? d.from : 0, d.playhead); break;
+    }
+}
+
+void drawVolume(Speaker& speaker) {
+    float volume = speaker.volume;
+    if (ImGui::SliderFloat("Volume", &volume, 0, 2, "%.2f", ImGuiSliderFlags_AlwaysClamp)) speaker.volume = volume;
+    if (!speaker.ready) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "No audio device");
+}
+
 void drawTransport(App& app) {
     const int last = std::max(0, app.video.total() - 1);
     int index = std::max(0, app.shown);
@@ -569,9 +660,15 @@ void drawDrawingPanel(App& app) {
     if (d.image.empty()) return;
 
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
+    ImGui::SeparatorText("Playback");
+    drawVolume(app.speaker);
     ImGui::SeparatorText("Part to draw");
     d.refresh |= ImGui::SliderFloat("Start", &d.from, 0, d.to - d.shortest(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
     d.refresh |= ImGui::SliderFloat("End", &d.to, d.from + d.shortest(), d.duration(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::Button("Whole sound")) d.select(0, d.duration());
+    ImGui::SeparatorText("Image");
+    if (ImGui::SliderInt("White border", &d.margin, 0, 200, "%d px", ImGuiSliderFlags_AlwaysClamp)) d.addMargin();
+    ImGui::SetItemTooltip("The reader needs white around the sonogram: use 0 only on white paper");
     ImGui::PopItemWidth();
 }
 
@@ -583,9 +680,7 @@ void drawPanel(App& app) {
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
     ImGui::SeparatorText("Playback");
     ImGui::SliderFloat("Speed", &app.speed, 0.1f, 2, "x %.2f", ImGuiSliderFlags_AlwaysClamp);
-    float volume = app.speaker.volume;
-    if (ImGui::SliderFloat("Volume", &volume, 0, 2, "%.2f", ImGuiSliderFlags_AlwaysClamp)) app.speaker.volume = volume;
-    if (!app.speaker.ready) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "No audio device");
+    drawVolume(app.speaker);
 
     ImGui::SeparatorText("View");
     app.refresh |= ImGui::Combo("Image", &app.view, "Original\0Threshold\0Closed\0");
@@ -803,7 +898,7 @@ void drawExport(App& app) {
         if (ImGui::Button("Export the image", wide)) app.drawing.save();
         ImGui::BeginDisabled(app.studio.writing());
         if (ImGui::Button("Film it  >", wide)) {
-            app.studio.film(app.drawing.source, app.drawing.image, true);
+            app.studio.film(app.drawing.source, app.drawing.bare, true);
             if (app.studio.message.empty()) app.show(kFilm);
             else app.drawing.message = app.studio.message;
         }
@@ -847,7 +942,12 @@ void drawTabs(App& app) {
 }
 
 void handleKeys(App& app) {
-    if (ImGui::GetIO().WantTextInput || app.tab != kListen) return;
+    if (ImGui::GetIO().WantTextInput) return;
+    if (app.tab == kDraw && !app.drawing.sound.empty()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) app.toggleSound();
+        if (ImGui::IsKeyPressed(ImGuiKey_Home)) app.seekSound(0);
+    }
+    if (app.tab != kListen) return;
     if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) app.play(app.direction ? app.direction : 1);
     if (ImGui::IsKeyPressed(ImGuiKey_B, false)) app.play(-1);
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) app.step(-1);
@@ -870,7 +970,7 @@ void drawWindow(App& app) {
     // Left: the view, and what moves in it below.
     ImGui::BeginChild("work", ImVec2(width, 0));
     drawTabs(app);
-    const float controls = (app.tab == kFilm ? 2.5f : app.tab == kDraw ? 1 : 2) * ImGui::GetFrameHeightWithSpacing();
+    const float controls = (app.tab == kFilm ? 2.5f : 2) * ImGui::GetFrameHeightWithSpacing();
     const float strip = app.tab == kFilm ? 0 : ImGui::GetContentRegionAvail().y * 0.25f + gap;
     ImGui::BeginChild("view", ImVec2(0, empty ? 0 : -controls - strip), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
     const ImVec2 area = ImGui::GetContentRegionAvail();
@@ -885,16 +985,10 @@ void drawWindow(App& app) {
     ImGui::EndChild();
     if (!empty && strip > 0) {
         ImGui::BeginChild("strip", ImVec2(0, strip - gap), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-        app.tab == kDraw ? drawSelection(app.drawing, ImGui::GetContentRegionAvail()) : drawTape(app, ImGui::GetContentRegionAvail());
+        app.tab == kDraw ? drawSelection(app, ImGui::GetContentRegionAvail()) : drawTape(app, ImGui::GetContentRegionAvail());
         ImGui::EndChild();
     }
-    if (!empty && app.tab == kDraw) {
-        const Drawing& d = app.drawing;
-        char left[64], right[64];
-        std::snprintf(left, sizeof left, "%.2f / %.2f s", d.to - d.from, d.duration());
-        std::snprintf(right, sizeof right, "%d x %d px", d.image.cols, d.image.rows);
-        drawRow(left, {}, right);
-    }
+    if (!empty && app.tab == kDraw) drawSoundTransport(app);
     if (!empty && app.tab == kFilm) drawStudioTransport(app.studio);
     if (!empty && app.tab == kListen) drawTransport(app);
     ImGui::EndChild();
@@ -946,7 +1040,7 @@ int main(int argc, char** argv) {
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
             const double now = glfwGetTime(), elapsed = std::min(now - last, 0.1);  // no jump after a blocked turn
-            if (app.tab == kDraw && app.drawing.refresh && !ImGui::IsAnyMouseDown()) app.drawing.draw();
+            if (app.tab == kDraw) app.updateDrawing();
             if (app.tab == kFilm) app.studio.update(elapsed);
             if (app.tab == kListen) app.update(elapsed);
             app.speaker.alive = last = now;

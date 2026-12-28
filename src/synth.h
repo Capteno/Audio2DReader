@@ -46,4 +46,4 @@ private:
 };
 
 // Draws a sound sampled at kSampleRate as a sonogram that `analyse` reads with its default settings, on a white margin.
-cv::Mat drawSonogram(const std::vector<float>& sound);
+cv::Mat drawSonogram(const std::vector<float>& sound, int margin = 60);

@@ -144,7 +144,7 @@ void Synth::integratePhase() {
     }
 }
 
-cv::Mat drawSonogram(const std::vector<float>& sound) {
+cv::Mat drawSonogram(const std::vector<float>& sound, int margin) {
     constexpr int fft = Synth::kFft, hop = Synth::kHop, bins = Synth::kBins;
     const cv::Mat filters = melFilters();
     const int columns = int(sound.size() / hop) + 1;
@@ -177,6 +177,6 @@ cv::Mat drawSonogram(const std::vector<float>& sound) {
             const double db = 10 * std::log10(std::max(mel.at<double>(y, x), 1e-10) / reference);
             image.at<uchar>(y, x) = cv::saturate_cast<uchar>((db - levels.minDb) / (levels.maxDb - levels.minDb) * 255);
         }
-    cv::copyMakeBorder(image, image, 60, 60, 60, 60, cv::BORDER_CONSTANT, 255);
+    cv::copyMakeBorder(image, image, margin, margin, margin, margin, cv::BORDER_CONSTANT, 255);
     return image;
 }
