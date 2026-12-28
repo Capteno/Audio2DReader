@@ -11,12 +11,10 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
-#ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
 #include <commdlg.h>
 #pragma comment(lib, "comdlg32.lib")
-#endif
 
 #include <atomic>
 #include <chrono>
@@ -120,6 +118,13 @@ struct Studio {
         return (cameraAt(keys, to).x - cameraAt(keys, from).x) / (to - from) * seconds();
     }
     double seconds() const { return double(sonogram.cols) / sonogram.rows * kMelBands * Synth::kHop / kSampleRate; }
+
+    void stretchTo(double wanted) {
+        const double stretch = wanted / duration();
+        for (auto& key : keys) key.time *= stretch;
+        time *= stretch;
+        refresh = true;
+    }
 
     void update(double elapsed) {
         if (playing) {
@@ -235,8 +240,7 @@ struct App {
     }
 };
 
-std::filesystem::path pickFile([[maybe_unused]] const wchar_t* filter) {
-#ifdef _WIN32
+std::filesystem::path pickFile(const wchar_t* filter) {
     wchar_t path[MAX_PATH] = {};
     OPENFILENAMEW dialog = {};
     dialog.lStructSize = sizeof dialog;
@@ -246,19 +250,12 @@ std::filesystem::path pickFile([[maybe_unused]] const wchar_t* filter) {
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&dialog)) return {};
     return path;
-#else
-    return {};  // drop a file on the window instead
-#endif
 }
 
 std::vector<float> readSound(const std::filesystem::path& path) {
     const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 1, kSampleRate);
     ma_decoder decoder;
-#ifdef _WIN32
     if (ma_decoder_init_file_w(path.c_str(), &config, &decoder) != MA_SUCCESS) return {};
-#else
-    if (ma_decoder_init_file(path.c_str(), &config, &decoder) != MA_SUCCESS) return {};
-#endif
     std::vector<float> sound;
     ma_uint64 count = 0;
     do {
@@ -600,18 +597,9 @@ void drawStudioPanel(App& app) {
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
     ImGui::SeparatorText("Video");
     float duration = float(studio.duration());
-    if (ImGui::DragFloat("Duration", &duration, 0.02f, 0.1f * studio.keys.size(), 600, "%.2f s", ImGuiSliderFlags_AlwaysClamp)) {
-        const double stretch = duration / studio.duration();
-        for (auto& key : studio.keys) key.time *= stretch;
-        studio.time *= stretch;
-        studio.refresh = true;
-    }
-    if (ImGui::Button("Original tempo")) {
-        const double stretch = std::max(0.1 * studio.keys.size(), studio.seconds()) / studio.duration();
-        for (auto& key : studio.keys) key.time *= stretch;
-        studio.time *= stretch;
-        studio.refresh = true;
-    }
+    if (ImGui::DragFloat("Duration", &duration, 0.02f, 0.1f * studio.keys.size(), 600, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+        studio.stretchTo(duration);
+    if (ImGui::Button("Original tempo")) studio.stretchTo(std::max(0.1 * studio.keys.size(), studio.seconds()));
     ImGui::SetItemTooltip("Sets the duration to the one of the sound");
     studio.refresh |= ImGui::Combo("Size", &studio.size, "1280 x 720\0" "1920 x 1080\0");
     ImGui::Combo("Rate", &studio.rate, "30 fps\0" "60 fps\0");
@@ -717,10 +705,8 @@ int main(int argc, char** argv) {
     glfwGetWindowContentScale(window, &scale, nullptr);
     ImGui::GetStyle().ScaleAllSizes(scale);
     ImGui::GetStyle().FontScaleDpi = scale;
-#ifdef _WIN32
     if (std::filesystem::exists("C:/Windows/Fonts/segoeui.ttf"))
         ImGui::GetIO().Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 17);
-#endif
 
     {
         App app;

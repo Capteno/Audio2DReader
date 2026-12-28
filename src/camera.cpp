@@ -67,9 +67,7 @@ bool writeVideo(const std::filesystem::path& path, const cv::Mat& sonogram, cons
     bool ok = false;
     try {
         cv::VideoWriter writer;
-#ifdef _WIN32
         writer.open(draft.string(), cv::CAP_MSMF, cv::VideoWriter::fourcc('H', '2', '6', '4'), fps, frame);
-#endif
         if (!writer.isOpened()) writer.open(draft.string(), cv::VideoWriter::fourcc('m', 'p', '4', 'v'), fps, frame);
         const int count = int(std::lround(keys.back().time * fps)) + 1;
         ok = writer.isOpened();

@@ -28,8 +28,8 @@ void Video::load(std::stop_token stop, std::string path) {
             std::lock_guard lock(mutex_);
             frames_.push_back(std::move(jpeg));
         }
-    } catch (const cv::Exception&) {
-        // Unreadable file: the frames read so far, if any, stay available.
+    } catch (const std::exception&) {
+        // Unreadable file or not enough memory: the frames read so far, if any, stay available.
     }
     finished_ = true;
 }
