@@ -1,6 +1,7 @@
 #include "camera.h"
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -62,17 +63,36 @@ CameraKey shaken(CameraKey key, double time, cv::Size sonogram, float shake) {
     return key;
 }
 
-cv::Mat film(const cv::Mat& sonogram, const CameraKey& key, cv::Size frame, float blur) {
+static cv::Mat greyView(const cv::Mat& sonogram, const cv::Mat& view, cv::Size frame) {
     cv::Mat image;
-    cv::warpPerspective(sonogram, image, cameraView(key, sonogram.size(), frame), frame, cv::INTER_LINEAR,
-                        cv::BORDER_CONSTANT, cv::Scalar::all(255));
-    if (blur > 0) cv::GaussianBlur(image, image, {}, blur * frame.height / 1080);
-    cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
+    cv::warpPerspective(sonogram, image, view, frame, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar::all(255));
+    return image;
+}
+
+cv::Mat film(const cv::Mat& sonogram, const CameraKey& key, cv::Size frame) {
+    cv::Mat image;
+    cv::cvtColor(greyView(sonogram, cameraView(key, sonogram.size(), frame), frame), image, cv::COLOR_GRAY2BGR);
     return image;
 }
 
 cv::Mat film(const cv::Mat& sonogram, const std::vector<CameraKey>& keys, double time, cv::Size frame, const Flaws& flaws) {
-    return film(sonogram, shaken(cameraAt(keys, time), time, sonogram.size(), flaws.shake), frame, flaws.blur);
+    const auto view = [&](double part) {  // from 0 to 1 while the frame gathers light
+        const double when = time + (part - 0.5) * flaws.exposure;
+        return cameraView(shaken(cameraAt(keys, when), when, sonogram.size(), flaws.shake), sonogram.size(), frame);
+    };
+    // Enough views for steps of two pixels where the frame moves most.
+    const float right = float(frame.width), bottom = float(frame.height);
+    const std::vector<cv::Point2f> corners = {{0, 0}, {right, 0}, {right, bottom}, {0, bottom}};
+    std::vector<cv::Point2f> moved;
+    cv::perspectiveTransform(corners, moved, view(1) * view(0).inv());
+    const int count = std::clamp(int(std::ceil(cv::norm(corners, moved, cv::NORM_INF) / 2)), 1, 32);
+
+    cv::Mat sum = cv::Mat::zeros(frame, CV_32F), image;
+    for (int i = 0; i < count; ++i) cv::accumulate(greyView(sonogram, view((i + 0.5) / count), frame), sum);
+    sum.convertTo(image, CV_8U, 1.0 / count);
+    if (flaws.blur > 0) cv::GaussianBlur(image, image, {}, flaws.blur * frame.height / 1080);
+    cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
+    return image;
 }
 
 bool writeVideo(const std::filesystem::path& path, const cv::Mat& sonogram, const std::vector<CameraKey>& keys,

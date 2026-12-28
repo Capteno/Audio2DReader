@@ -627,6 +627,9 @@ void drawStudioPanel(App& app) {
     float shake = studio.flaws.shake * 100;
     if (ImGui::SliderFloat("Shake", &shake, 0, 100, "%.0f %%", clamp)) studio.flaws.shake = shake / 100, studio.refresh = true;
     studio.refresh |= ImGui::SliderFloat("Blur", &studio.flaws.blur, 0, 10, "%.1f px", clamp);
+    float exposure = studio.flaws.exposure * 1000;
+    if (ImGui::SliderFloat("Motion blur", &exposure, 0, 33, "%.0f ms", clamp)) studio.flaws.exposure = exposure / 1000, studio.refresh = true;
+    ImGui::SetItemTooltip("Exposure time of each frame: the faster the phone moves, the more it smears");
     ImGui::PopItemWidth();
 
     ImGui::SeparatorText("Export");

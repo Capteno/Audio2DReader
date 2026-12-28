@@ -158,6 +158,18 @@ int main() {
     cv::minMaxLoc(flawed.sonogram.col(flawed.cursor), nullptr, &brightest, nullptr, &at);
     check(std::abs(at.y - band) <= 2, "its line is read at its band");
 
+    // During the exposure, an edge smears over the distance it travels, and only then.
+    const std::vector<CameraKey> pan = {{0, 0.2f}, {1, 0.8f}}, rest = {{0, 0.5f}, {1, 0.5f}};
+    const auto smear = [&](const std::vector<CameraKey>& keys) {
+        cv::Mat row;
+        cv::cvtColor(film(strokes, keys, 0.2, hd, {0, 0, 0.033f}).row(420), row, cv::COLOR_BGR2GRAY);
+        return cv::countNonZero(row > 20 & row < 245) / 2;  // both edges are in view
+    };
+    const double travel = 0.6 * 400 * 0.6 * hd.height / kMelBands * 0.033;
+    std::printf("the edge travels %.1f px and smears over %d px\n", travel, smear(pan));
+    check(std::abs(smear(pan) - travel) <= 2, "a moving edge is smeared");
+    check(smear(rest) <= 1, "a still edge stays sharp");
+
     const auto file = std::filesystem::temp_directory_path() / std::filesystem::path(u8"audio2dreader_\u00e9t\u00e9.mp4");
     std::filesystem::remove(file);
     std::atomic<int> written;
