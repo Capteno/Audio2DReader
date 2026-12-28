@@ -242,7 +242,8 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     const float centreY = (quad[0].y + quad[1].y + quad[2].y + quad[3].y) / 4;
     std::vector<cv::Point2f> point = {{gray.cols / 2.f, centreY}};
     cv::perspectiveTransform(point, point, toFlat);
-    const int cursor = cvRound(point[0].x);
+    a.centre = point[0].x;
+    const int cursor = cvRound(a.centre);
     if (cursor < 0 || cursor >= columns) return a;
     a.cursor = cursor;
 

@@ -58,6 +58,7 @@ int main() {
 
     const Analysis outside = analyse(paper({{20, 120}, {400, 120}, {400, 400}, {20, 400}}, band), {});
     check(outside.corners.size() == 4 && outside.cursor == -1 && outside.mel.empty(), "no sound beside the sonogram");
+    check(outside.centre > outside.sonogram.cols, "the centre is known beside the sonogram");
     check(analyse(cv::Mat(540, 960, CV_8UC3, cv::Scalar::all(230)), {}).mel.empty(), "no sound on blank paper");
 
     const std::vector<cv::Point2f> small = {{300, 150}, {660, 160}, {650, 390}, {290, 380}};

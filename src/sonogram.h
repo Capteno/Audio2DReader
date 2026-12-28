@@ -18,7 +18,8 @@ struct Analysis {
     std::vector<cv::Point> contour;
     std::vector<cv::Point2f> corners;  // top-left, top-right, bottom-right, bottom-left; empty if not found
     cv::Mat sonogram;                  // rectified, kMelBands rows, low frequencies on top
-    int cursor = -1;                   // sonogram column under the centre of the frame, -1 if outside
+    float centre = 0;                  // sonogram column under the centre of the frame, even outside
+    int cursor = -1;                   // the same, -1 if outside
     cv::Point2f cursorTop, cursorBottom;
     cv::Mat mel;                       // power per mel band at the cursor; empty if there is none
 };

@@ -21,6 +21,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -314,10 +315,9 @@ void drawImage(App& app, ImVec2 area) {
     const ImVec2 size(app.frame.cols * scale, app.frame.rows * scale);
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     const ImVec2 origin(cursor.x + (area.x - size.x) / 2, cursor.y + (area.y - size.y) / 2);
-    ImGui::SetCursorScreenPos(origin);
-    ImGui::Image(ImTextureID(app.image.id), size);
-
     ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(cursor, ImVec2(cursor.x + area.x, cursor.y + area.y), IM_COL32_BLACK);
+    draw->AddImage(ImTextureID(app.image.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
     const auto at = [&](auto point) { return ImVec2(origin.x + point.x * scale, origin.y + point.y * scale); };
     draw->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
     const Analysis& a = app.analysis;
@@ -334,19 +334,24 @@ void drawImage(App& app, ImVec2 area) {
     draw->PopClipRect();
 }
 
+// The sonogram slides under a reading line that stays below the one of the video.
 void drawSonogram(const App& app, ImVec2 area) {
+    const ImVec2 origin = ImGui::GetCursorScreenPos(), end(origin.x + area.x, origin.y + area.y);
+    const float middle = origin.x + area.x / 2;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(origin, end, IM_COL32_BLACK);
     if (app.analysis.sonogram.empty()) {
-        ImGui::TextDisabled("No sonogram in this frame");
+        const char* text = "No sonogram in this frame";
+        const ImVec2 size = ImGui::CalcTextSize(text);
+        draw->AddText(ImVec2(middle - size.x / 2, origin.y + (area.y - size.y) / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
         return;
     }
-    const float scale = std::min(area.x / app.sonogram.width, area.y / app.sonogram.height);
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImGui::Image(ImTextureID(app.sonogram.id), ImVec2(app.sonogram.width * scale, app.sonogram.height * scale));
-    if (app.showCursor && app.analysis.cursor >= 0) {
-        const float x = origin.x + (app.analysis.cursor + 0.5f) * scale;
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + app.sonogram.height * scale),
-                                            IM_COL32(255, 70, 70, 255), 2);
-    }
+    const float scale = area.y / app.sonogram.height;
+    const float left = middle - (app.analysis.centre + 0.5f) * scale;
+    draw->PushClipRect(origin, end, true);
+    draw->AddImage(ImTextureID(app.sonogram.id), ImVec2(left, origin.y), ImVec2(left + app.sonogram.width * scale, end.y));
+    if (app.showCursor) draw->AddLine(ImVec2(middle, origin.y), ImVec2(middle, end.y), IM_COL32(255, 70, 70, 255), 2);
+    draw->PopClipRect();
 }
 
 void drawTransport(App& app) {
@@ -355,26 +360,42 @@ void drawTransport(App& app) {
     ImGui::SetNextItemWidth(-1);
     if (ImGui::SliderInt("##position", &index, 0, last, "")) app.seek(index);
 
-    const auto button = [](const char* label, const char* help, bool active = false) {
-        if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        const bool pressed = ImGui::Button(label);
-        if (active) ImGui::PopStyleColor();
-        ImGui::SetItemTooltip("%s", help);
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%.2f / %.2f s", index / app.video.fps(), last / app.video.fps());
+    ImGui::SameLine();
+
+    struct Item { const char *label, *help; bool active; };
+    const Item items[] = {{"|<", "Start (Home)", false}, {"<", "Previous frame (Left)", false},
+                          {"Backward", "Play backward (B)", app.direction < 0}, {"Pause", "Pause (Space)", app.direction == 0},
+                          {"Forward", "Play forward (Space)", app.direction > 0}, {">", "Next frame (Right)", false},
+                          {">|", "End (End)", false}};
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float width = -style.ItemSpacing.x;
+    for (const Item& item : items) width += ImGui::CalcTextSize(item.label).x + 2 * style.FramePadding.x + style.ItemSpacing.x;
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (ImGui::GetWindowWidth() - width) / 2));
+    int pressed = -1;
+    for (int i = 0; i < int(std::size(items)); ++i) {
+        if (items[i].active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button(items[i].label)) pressed = i;
+        if (items[i].active) ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("%s", items[i].help);
         ImGui::SameLine();
-        return pressed;
-    };
-    if (button("|<", "Start (Home)")) app.seek(0);
-    if (button("<", "Previous frame (Left)")) app.step(-1);
-    if (button("Backward", "Play backward (B)", app.direction < 0)) app.play(-1);
-    if (button("Pause", "Pause (Space)", app.direction == 0)) app.direction = 0;
-    if (button("Forward", "Play forward (Space)", app.direction > 0)) app.play(1);
-    if (button(">", "Next frame (Right)")) app.step(1);
-    if (button(">|", "End (End)")) app.seek(last);
-    ImGui::Text("%.2f / %.2f s   frame %d / %d", index / app.video.fps(), last / app.video.fps(), index, last);
-    if (!app.video.finished()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("loading %d %%", 100 * app.video.loaded() / std::max(1, app.video.total()));
     }
+    switch (pressed) {
+        case 0: app.seek(0); break;
+        case 1: app.step(-1); break;
+        case 2: app.play(-1); break;
+        case 3: app.direction = 0; break;
+        case 4: app.play(1); break;
+        case 5: app.step(1); break;
+        case 6: app.seek(last); break;
+    }
+
+    char text[64];
+    if (app.video.finished()) std::snprintf(text, sizeof text, "frame %d / %d", index, last);
+    else std::snprintf(text, sizeof text, "loading %d %%", 100 * app.video.loaded() / std::max(1, app.video.total()));
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - ImGui::CalcTextSize(text).x));
+    ImGui::TextUnformatted(text);
 }
 
 void drawPanel(App& app) {
