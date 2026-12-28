@@ -28,7 +28,7 @@ cv::Mat melFilters() {
 } // namespace
 
 Synth::Synth()
-    : window_(kFft), from_(kBins), to_(kBins), previous_(kBins), current_(kBins), next_(kBins),
+    : window_(kFft), path_(2, std::vector<float>(kBins)), previous_(kBins), current_(kBins), next_(kBins),
       fgradPrevious_(kBins), fgrad_(kBins), tgrad_(kBins), phasePrevious_(kBins), phase_(kBins), done_(kBins),
       spectrum_(1, kFft, CV_32F), overlap_(kFft) {
     cv::Mat inverse;
@@ -41,21 +41,24 @@ Synth::Synth()
 }
 
 void Synth::setTarget(const cv::Mat& mel, double seconds) {
-    std::vector<float> target(kBins);
+    std::vector<std::vector<float>> path(std::max(1, mel.cols) + 1, std::vector<float>(kBins));
     if (!mel.empty()) {
         const cv::Mat power = melToStft_ * mel;
-        for (int i = 0; i < kBins; ++i) target[i] = std::sqrt(std::max(0.f, power.at<float>(i)));
+        for (int column = 0; column < mel.cols; ++column)
+            for (int i = 0; i < kBins; ++i) path[column + 1][i] = std::sqrt(std::max(0.f, power.at<float>(i, column)));
     }
     std::lock_guard lock(mutex_);
-    for (int i = 0; i < kBins; ++i) from_[i] += float(glide_) * (to_[i] - from_[i]);
-    to_ = std::move(target);
-    glide_ = 0;
-    glideStep_ = std::min(1.0, kHop / (seconds * kSampleRate));
+    // The glide starts now, between two hops: a video frame does not last a whole number of them.
+    const double sinceHop = double(read_) / kHop;
+    readPath(std::min(1.0, glide_ + sinceHop * glideStep_), path[0]);
+    path_.swap(path);
+    glideStep_ = kHop / (seconds * kSampleRate);
+    glide_ = -sinceHop * glideStep_;
 }
 
 std::vector<float> Synth::magnitude() {
     std::lock_guard lock(mutex_);
-    return to_;
+    return path_.back();
 }
 
 void Synth::render(float* out, int count) {
@@ -68,14 +71,20 @@ void Synth::render(float* out, int count) {
     }
 }
 
+void Synth::readPath(double glide, std::vector<float>& column) const {
+    const double at = glide * (path_.size() - 1);
+    const size_t before = std::min(size_t(at), path_.size() - 2);
+    const auto &a = path_[before], &b = path_[before + 1];
+    for (int i = 0; i < kBins; ++i) column[i] = a[i] + float(at - before) * (b[i] - a[i]);
+}
+
 void Synth::nextHop() {
     std::swap(previous_, current_);
     std::swap(current_, next_);
     {
         std::lock_guard lock(mutex_);
         glide_ = std::min(1.0, glide_ + glideStep_);
-        // shortcut: columns are blended between two video frames, track the scan motion if fast scans sound smeared
-        for (int i = 0; i < kBins; ++i) next_[i] = from_[i] + float(glide_) * (to_[i] - from_[i]);
+        readPath(glide_, next_);
     }
     integratePhase();
 

@@ -252,8 +252,14 @@ void App::write() {
     output.start(path, count, [this, path, count, settings = settings, rate = video.fps() * speed](std::stop_token stop) {
         std::vector<cv::Mat> columns(count);
         cv::parallel_for_({0, count}, [&](const cv::Range& range) {
-            for (int i = range.start; i < range.end && !stop.stop_requested(); ++i, ++output.written) columns[i] = analyse(video.frame(i), settings).mel;
-        });
+            Analysis before;
+            if (range.start) before = analyse(video.frame(range.start - 1), settings);
+            for (int i = range.start; i < range.end && !stop.stop_requested(); ++i, ++output.written) {
+                Analysis now = analyse(video.frame(i), settings);
+                columns[i] = columnsBetween(before, now, settings);
+                before = std::move(now);
+            }
+        }, count / 16.0);  // each part reads one more frame, so not too many parts
         if (stop.stop_requested()) return false;
         Synth synth;
         std::vector<float> sound;
@@ -311,13 +317,17 @@ void App::update(double elapsed) {
     position = std::clamp(position, 0.0, loaded - 1.0);
 
     const int index = int(position);
-    const bool changed = index != shown || refresh;
+    const bool moved = index != shown, changed = moved || refresh;
+    const int steps = std::clamp(std::abs(index - shown), 1, 4);  // fast playback skips frames
+    cv::Mat columns = analysis.mel;
     if (changed) {
-        if (index != shown) frame = video.frame(index);
+        if (moved) frame = video.frame(index);
         shown = index;
         refresh = false;
         const auto start = std::chrono::steady_clock::now();
-        analysis = analyse(frame, settings);
+        Analysis now = analyse(frame, settings);
+        columns = moved ? columnsBetween(analysis, now, settings) : now.mel;
+        analysis = std::move(now);
         analysisMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         image.upload(view == kThreshold ? analysis.threshold : view == kClosed ? analysis.closed : frame);
         if (!analysis.sonogram.empty()) sonogram.upload(analysis.sonogram);
@@ -325,7 +335,7 @@ void App::update(double elapsed) {
 
     const bool sound = (direction != 0 && !waiting) || glfwGetTime() < soundUntil;
     if (sound && (changed || !sounding))
-        speaker.synth.setTarget(analysis.mel, 1 / (video.fps() * (direction ? speed : 1)));
+        speaker.synth.setTarget(columns, direction ? steps / (video.fps() * speed) : 1 / video.fps());
     if (!sound && sounding) speaker.synth.setTarget({}, 0.05);
     sounding = sound;
 }

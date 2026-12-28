@@ -151,6 +151,26 @@ int main() {
         cv::perspectiveTransform(column, column, cameraView(pose, beats.size(), hd).inv());
         check(std::abs(column[0].x - column[1].x) < 2, "its strokes stand upright");
     }
+    // A stroke that the cursor jumps over between two frames is still played, in both directions.
+    cv::Mat click(kMelBands, 1200, CV_8U, cv::Scalar(10));
+    for (int x = 7; x < click.cols; x += 23 + x % 41) cv::line(click, {x, 40 + x % 90}, {x, 120 + x % 130}, 160, 2);
+    cv::line(click, {600, 0}, {600, kMelBands - 1}, 250, 2);
+    const Analysis before = analyse(film(click, {{0, 591.f / 1200}}, 0, hd, {}), {}), after = analyse(film(click, {{0, 609.f / 1200}}, 0, hd, {}), {});
+    for (const bool forward : {true, false}) {
+        const cv::Mat crossed = columnsBetween(forward ? before : after, forward ? after : before, {});
+        check(crossed.cols > 1 && before.mel.at<float>(20) < 1 && after.mel.at<float>(20) < 1, "the motion between two frames is found");
+        cv::Point loudest;
+        cv::minMaxLoc(crossed.row(20), nullptr, nullptr, nullptr, &loudest);
+        check(std::abs(loudest.x - (crossed.cols / 2 - 1)) <= 1, "what lies between two frames is played on time");
+        Synth passing;
+        std::vector<float> heardIt(kSampleRate / 2);
+        passing.setTarget(crossed, 0.2);
+        passing.render(heardIt.data(), int(heardIt.size()));
+        const auto energy = [&](double from, double to) { return cv::norm(cv::Mat(heardIt).rowRange(int(from * kSampleRate), int(to * kSampleRate))); };
+        check(energy(0.08, 0.16) > 2 * energy(0.2, 0.28), "the synthesis goes through every column");
+    }
+    check(columnsBetween({}, after, {}).cols == 1 && columnsBetween(before, {}, {}).empty(), "without a motion, only the column seen is played");
+
     for (const float turn : {-7.f, 7.f}) {  // a corner of the frame hides more than half of the top, even over the cursor
         const CameraKey pose{0, turn < 0 ? 0.85f : 0.15f, 0.72f, 0.75f, turn};
         const Analysis seen = analyse(film(beats, {pose}, 0, hd, {}), {});

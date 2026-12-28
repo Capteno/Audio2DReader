@@ -313,6 +313,42 @@ cv::Mat denoise(const cv::Mat& image, const Settings& s) {
     return clean;
 }
 
+// From grey levels to power.
+cv::Mat toPower(const cv::Mat& levels, const Settings& s) {
+    cv::Mat power(levels.size(), CV_32F);
+    for (int y = 0; y < levels.rows; ++y)
+        for (int x = 0; x < levels.cols; ++x) {
+            const float level = levels.at<float>(y, x) / 255;
+            power.at<float>(y, x) = level > 0 ? std::pow(10.f, (s.minDb + level * (s.maxDb - s.minDb)) / 10) : 0;
+        }
+    return power;
+}
+
+// Columns of `from` crossed by the cursor until `to`: finds what surrounds it in `to` again in `from`.
+bool findTravel(const Analysis& from, const Analysis& to, float& travel) {
+    constexpr int around = 80, farthest = 48, shrink = 4, slack = 2;  // shrink and slack: rows
+    const int centre = cvRound(to.centre), left = std::max(0, centre - around);
+    const int width = std::min(to.sonogram.cols, centre + around) - left;
+    if (width < around / 2) return false;
+
+    cv::Mat here, there, match;
+    cv::resize(to.sonogram.colRange(left, left + width), here, {width, kMelBands / shrink}, 0, 0, cv::INTER_AREA);
+    cv::resize(from.sonogram, there, {from.sonogram.cols, kMelBands / shrink}, 0, 0, cv::INTER_AREA);
+    const int start = cvRound(from.centre) + left - centre;  // where `here` would be without motion
+    const int border = std::max({0, farthest - start, start + width + farthest - there.cols});
+    cv::copyMakeBorder(there, there, slack, slack, border, border, cv::BORDER_CONSTANT, 0);
+    cv::matchTemplate(there.colRange(border + start - farthest, border + start + width + farthest), here, match, cv::TM_CCOEFF_NORMED);
+
+    double best;
+    cv::Point at;
+    cv::minMaxLoc(match, nullptr, &best, nullptr, &at);
+    if (best < 0.5 || at.x == 0 || at.x == match.cols - 1) return false;
+    const float* m = match.ptr<float>(at.y) + at.x;
+    const float peak = (m[-1] - m[1]) / (2 * (m[-1] - 2 * m[0] + m[1]) - 1e-6f);
+    travel = start + at.x - farthest + peak + to.centre - left - from.centre;
+    return true;
+}
+
 } // namespace
 
 Analysis analyse(const cv::Mat& bgr, const Settings& s) {
@@ -390,10 +426,22 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     a.cursorTop = line[0];
     a.cursorBottom = line[1];
 
-    a.mel.create(kMelBands, 1, CV_32F);
-    for (int band = 0; band < kMelBands; ++band) {
-        const float level = image.at<float>(band, cursor) / 255;
-        a.mel.at<float>(band) = level > 0 ? std::pow(10.f, (s.minDb + level * (s.maxDb - s.minDb)) / 10) : 0;
-    }
+    a.mel = toPower(image.col(cursor), s);
     return a;
+}
+
+cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& s) {
+    float travel;
+    if (from.sonogram.empty() || to.sonogram.empty() || !findTravel(from, to, travel)) return to.mel;
+    const int count = std::max(16, int(std::ceil(std::abs(travel))));  // more than the synthesis reads, and no column is skipped
+    const auto read = [&](const Analysis& a, float first, float step, int size) {
+        cv::Mat levels;
+        cv::warpAffine(a.sonogram, levels, cv::Matx23f(step, 0, first, 0, 1, 0), {size, kMelBands},
+                       cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_CONSTANT, 0);
+        levels.convertTo(levels, CV_32F);
+        return toPower(levels, s);
+    };
+    cv::Mat columns = read(from, from.centre + travel / count, travel / count, count);
+    read(to, to.centre, 0, 1).copyTo(columns.col(count - 1));
+    return columns;
 }

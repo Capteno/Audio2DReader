@@ -1,5 +1,6 @@
 #pragma once
 #include <opencv2/core.hpp>
+#include <atomic>
 #include <mutex>
 #include <queue>
 #include <tuple>
@@ -15,7 +16,7 @@ public:
 
     Synth();
 
-    // Glides to a new column over `seconds`. An empty column is silence.
+    // Glides through new columns over `seconds`, and stays on the last one. No column is silence.
     void setTarget(const cv::Mat& mel, double seconds);
 
     // Called from the audio thread.
@@ -25,13 +26,14 @@ public:
 
 private:
     void nextHop();
+    void readPath(double glide, std::vector<float>& column) const;
     void integratePhase();
 
     cv::Mat melToStft_;
     std::vector<float> window_;
 
     std::mutex mutex_;  // guards the glide
-    std::vector<float> from_, to_;
+    std::vector<std::vector<float>> path_;  // starts with the column heard when it was set
     double glide_ = 1, glideStep_ = 1;
 
     // Three consecutive columns: the time derivative is centred, which costs one hop of latency.
@@ -42,7 +44,7 @@ private:
 
     cv::Mat spectrum_, frame_;
     std::vector<float> overlap_;
-    int read_ = kHop;
+    std::atomic<int> read_ = kHop;  // samples played since the last hop
 };
 
 // Draws a sound sampled at kSampleRate as a sonogram that `analyse` reads with its default settings, on a white margin.
