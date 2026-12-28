@@ -290,6 +290,11 @@ std::string exportSonogram() {
 
 // Returns what to tell the user when the file cannot be filmed.
 std::string openStudio(App& app) {
+    Studio& studio = app.studio;
+    if (studio.outcome == 1) {  // opening a file would cancel the video being written
+        studio.open = true;
+        return {};
+    }
     const auto source = pickFile(L"Sonograms and sounds\0*.png;*.jpg;*.jpeg;*.bmp;*.wav;*.mp3;*.flac\0All files\0*.*\0");
     if (source.empty()) return {};
     std::ifstream file(source, std::ios::binary);
@@ -304,7 +309,6 @@ std::string openStudio(App& app) {
     if (box.width < 8 || box.height < 8) return "No sonogram in this image";
     if (box.width > 32000) return "This sonogram is too long";  // limit of cv::warpPerspective
 
-    Studio& studio = app.studio;
     studio.writer = {};
     studio.outcome = 0;
     studio.source = source;
