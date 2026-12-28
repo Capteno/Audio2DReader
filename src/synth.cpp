@@ -175,13 +175,14 @@ cv::Mat drawSonogram(const std::vector<float>& sound, int margin) {
         }
     });
 
-    // Levels are relative to the median. With a lot of silence it is so low that the sound would be all white.
+    // The loudest point is white. In a dense sound, the median stays 20 dB under the reference:
+    // a background any brighter would hide the edges of the sonogram.
     const Settings levels;
     double loudest;
     cv::minMaxLoc(mel, nullptr, &loudest);
     std::vector<double> sorted(mel.begin<double>(), mel.end<double>());
     std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
-    const double reference = std::max({sorted[sorted.size() / 2], loudest / std::pow(10, levels.maxDb / 10), 1e-10});
+    const double reference = std::max({sorted[sorted.size() / 2] / 100, loudest / std::pow(10, levels.maxDb / 10), 1e-10});
 
     cv::Mat image(mel.size(), CV_8U);
     for (int y = 0; y < mel.rows; ++y)

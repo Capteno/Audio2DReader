@@ -11,7 +11,7 @@ struct Settings {
     bool  removeBackground = true; // glare and washed-out ink make black look grey
     float noiseFloor      = 10;   // grey levels up to this one are silent
     float minDb           = -5;   // level of black and white pixels
-    float maxDb           = 70;
+    float maxDb           = 65;
 };
 
 struct Analysis {

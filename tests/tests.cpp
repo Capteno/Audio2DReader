@@ -121,6 +121,15 @@ int main() {
     std::printf("expected 700 Hz, heard %.0f Hz\n", loudestHz(sound));
     check(std::abs(loudestHz(sound) - 700) < 20, "an exported sound comes back at its pitch");
 
+    double peak;
+    cv::minMaxLoc(drawSonogram(tone, 0), nullptr, &peak);
+    check(peak == 255, "the loudest point is white");
+    std::vector<float> hiss(2 * kSampleRate);
+    cv::theRNG().state = 1;
+    for (float& sample : hiss) sample = float(cv::theRNG().gaussian(0.1));
+    const cv::Mat dense = drawSonogram(hiss, 0);
+    check(cv::mean(dense)[0] > 60 && cv::mean(dense)[0] < 110, "a dense sound is neither black nor white");
+
     // The virtual phone: a steady scan, no overshoot, and a view that the reader measures back.
     const std::vector<CameraKey> scan = {{0, 0}, {4, 1}};
     check(std::abs(cameraAt(scan, 1).x - 0.25) < 1e-6 && cameraAt(scan, 9).x == 1, "two keys make a steady scan");
