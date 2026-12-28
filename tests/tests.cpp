@@ -196,4 +196,8 @@ int main() {
     check(std::abs(last.cursor - 0.8 * last.sonogram.cols) < 4, "its last frame shows the last key");
     check(!writeVideo(file, strokes, scan, {}, hd, 30, written), "an existing file is not overwritten");
     std::filesystem::remove(file);
+
+    video.make(16, 30, [&](int i) { return film(strokes, {{0, 0.2f}, {0.5, 0.8f}}, i / 30.0, hd, {}); });
+    while (!video.finished()) std::this_thread::yield();
+    check(video.loaded() == 16 && std::abs(analyse(video.frame(15), {}).cursor - last.cursor) <= 1, "a video reads the same without a file");
 }

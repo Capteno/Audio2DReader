@@ -276,11 +276,13 @@ struct Studio {
         refresh = true;
     }
 
+    int frames() const { return int(std::lround(duration() * fps())) + 1; }
+
     void write() {
         target = freeName(source, "_video", ".mp4");
         outcome = 1;
         written = 0;
-        total = int(std::lround(duration() * fps())) + 1;
+        total = frames();
         writer = std::jthread([this, path = target, image = sonogram, motion = keys, flaws = flaws, area = frame(), rate = fps()](std::stop_token stop) {
             const bool ok = writeVideo(path, image, motion, flaws, area, rate, written, stop);
             outcome = ok ? 2 : stop.stop_requested() ? 0 : 3;
@@ -303,6 +305,7 @@ struct App {
     int direction = 0;    // -1 backward, 0 paused, 1 forward
     float speed = 1;
 
+    bool waiting = false;  // for more frames to be loaded
     int shown = -1;
     bool refresh = false;
     double soundUntil = 0;  // the sound also follows the frame while the user scrubs
@@ -345,10 +348,23 @@ struct App {
     }
 
     void open(const std::string& path) {
-        pause();
         video.open(path);
         const auto* bytes = reinterpret_cast<const char8_t*>(path.c_str());
-        name = utf8(std::filesystem::path(bytes).filename());
+        restart(utf8(std::filesystem::path(bytes).filename()));
+    }
+
+    // Plays what the virtual phone films, without writing a file.
+    void listen() {
+        show(kListen);
+        video.make(studio.frames(), studio.fps(), [image = studio.sonogram, keys = studio.keys, area = studio.frame(), fps = studio.fps(),
+                                                   flaws = studio.flaws](int i) { return film(image, keys, double(i) / fps, area, flaws); });
+        restart(utf8(studio.source.filename()) + ", filmed");
+    }
+
+    void restart(const std::string& title) {
+        pause();
+        name = title;
+        waiting = false;
         position = 0;
         direction = 1;
         shown = -1;
@@ -374,7 +390,10 @@ struct App {
     void update(double elapsed) {
         const int loaded = video.loaded();
         if (!loaded) return;
-        position += elapsed * video.fps() * speed * direction;
+        // Runs dry when frames come slower than they play: silent until one second is ready.
+        if (video.finished() || direction <= 0 || loaded - 1 > position + video.fps()) waiting = false;
+        else if (position >= loaded - 1) waiting = true;
+        if (!waiting) position += elapsed * video.fps() * speed * direction;
         if (position < 0 || (position > loaded - 1 && video.finished())) direction = 0;
         position = std::clamp(position, 0.0, loaded - 1.0);
 
@@ -391,7 +410,7 @@ struct App {
             if (!analysis.sonogram.empty()) sonogram.upload(analysis.sonogram);
         }
 
-        const bool sound = direction != 0 || glfwGetTime() < soundUntil;
+        const bool sound = (direction != 0 && !waiting) || glfwGetTime() < soundUntil;
         if (sound && (changed || !sounding))
             speaker.synth.setTarget(analysis.mel, 1 / (video.fps() * (direction ? speed : 1)));
         if (!sound && sounding) speaker.synth.setTarget({}, 0.05);
@@ -803,12 +822,7 @@ void drawExport(App& app) {
     } else if (ImGui::Button("Export the video", wide)) {
         studio.write();
     }
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(outcome != 2);
-    if (ImGui::Button("Listen to it  >", wide)) {
-        app.show(kListen);
-        app.open(utf8(studio.target));
-    }
+    if (ImGui::Button("Listen to it  >", wide)) app.listen();
     ImGui::EndDisabled();
     ImGui::TextWrapped("%s", (outcome == 2 ? "Saved " + utf8(studio.target.filename())
                               : outcome == 3 ? "The video could not be written" : studio.message).c_str());
@@ -848,7 +862,6 @@ void drawWindow(App& app) {
     ImGui::SetNextWindowSize(viewport->WorkSize);
     ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
-    drawTabs(app);
     const float panel = ImGui::GetFontSize() * 20;
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     const float width = ImGui::GetContentRegionAvail().x - panel - gap;
@@ -856,6 +869,7 @@ void drawWindow(App& app) {
 
     // Left: the view, and what moves in it below.
     ImGui::BeginChild("work", ImVec2(width, 0));
+    drawTabs(app);
     const float controls = (app.tab == kFilm ? 2.5f : app.tab == kDraw ? 1 : 2) * ImGui::GetFrameHeightWithSpacing();
     const float strip = app.tab == kFilm ? 0 : ImGui::GetContentRegionAvail().y * 0.25f + gap;
     ImGui::BeginChild("view", ImVec2(0, empty ? 0 : -controls - strip), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
