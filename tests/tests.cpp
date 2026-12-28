@@ -206,6 +206,15 @@ int main() {
         check(std::abs(column[0].x - column[1].x) < 2, "its columns do not lean");
     }
 
+    // The paper tells what white is: a faint sound stays faint, even in the shade.
+    cv::Mat faint(kMelBands, 900, CV_8U, cv::Scalar(0));
+    faint.rowRange(100, 112) = 150;
+    for (const float shade : {0.f, 0.5f}) {
+        const Analysis seen = analyse(film(faint, {{0, 0.5f, 0.5f, 0.6f}}, 0, hd, {0, 0, 0, 0, shade}), {});
+        const double level = cv::mean(seen.sonogram(cv::Rect(300, 104, 300, 4)))[0];
+        check(std::abs(level - 146) < 12, "a faint sound stays faint");
+    }
+
     // The disc: drawn, filmed at an angle in any position, and read where its needle is.
     cv::Mat scale(kMelBands, 700, CV_8U, cv::Scalar(20));  // one note after the other, going up
     for (int x = 0; x < scale.cols; ++x) cv::line(scale, {x, 40 + x / 100 * 25}, {x, 42 + x / 100 * 25}, 230);

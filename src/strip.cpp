@@ -297,7 +297,41 @@ cv::Mat flatten(const cv::Mat& gray, const cv::Mat& toFlat, int columns, float h
     return image;
 }
 
-// Subtracts the local black level, then the noise floor. Both keep the shape of the strokes.
+// Brightness of the paper around the flattened sonogram: what lies just above and below, blended in between.
+// Gives `unknown` when the frame shows too little of it.
+cv::Mat paperAround(const cv::Mat& gray, const cv::Mat& toFlat, int columns, float unknown) {
+    constexpr int first = 8, rows = 14;  // bands away from the sonogram
+    const int count = std::max(2, columns / 8);
+    const cv::Mat toFrame = toFlat.inv();
+    cv::Mat paper(2, count, CV_32F, cv::Scalar(-1));
+    std::vector<float> all;
+    for (int side = 0; side < 2; ++side)
+        for (int i = 0; i < count; ++i) {
+            std::vector<cv::Point2f> points;
+            for (int k = first; k < first + rows; ++k) points.push_back({(i + 0.5f) * columns / count, float(side ? kMelBands + k : -k)});
+            cv::perspectiveTransform(points, points, toFrame);
+            std::vector<uchar> seen;
+            for (const cv::Point at : points)
+                if (cv::Rect({}, gray.size()).contains(at)) seen.push_back(gray.at<uchar>(at));
+            if (seen.size() < rows / 2) continue;
+            std::nth_element(seen.begin(), seen.begin() + seen.size() / 2, seen.end());
+            all.push_back(paper.at<float>(side, i) = seen[seen.size() / 2]);
+        }
+    if (all.size() < 10) return cv::Mat(kMelBands, columns, CV_32F, cv::Scalar(unknown));
+    std::nth_element(all.begin(), all.begin() + all.size() / 2, all.end());
+    const float middle = all[all.size() / 2];
+    const auto good = [&](float level) { return level >= 0 && std::abs(level - middle) < 0.35f * middle; };  // not the table nor a finger
+    for (int i = 0; i < count; ++i) {
+        float &above = paper.at<float>(0, i), &below = paper.at<float>(1, i);
+        if (!good(above)) above = good(below) ? below : middle;
+        if (!good(below)) below = above;
+    }
+    cv::blur(paper, paper, {9, 1}, {-1, -1}, cv::BORDER_REPLICATE);
+    cv::resize(paper, paper, {columns, kMelBands}, 0, 0, cv::INTER_LINEAR);
+    return paper;
+}
+
+// Subtracts the local black level, then the noise floor. White stays white, and strokes keep their shape.
 cv::Mat denoise(const cv::Mat& image, const Settings& s) {
     cv::Mat clean = image;
     if (s.removeBackground) {
@@ -305,12 +339,11 @@ cv::Mat denoise(const cv::Mat& image, const Settings& s) {
         cv::Mat black;
         cv::morphologyEx(image, black, cv::MORPH_OPEN, cv::Mat::ones(window, CV_8U));
         cv::blur(black, black, window);
-        clean = image - black;
+        const cv::Mat range = cv::max(255 - black, 40);
+        clean = (image - black).mul(255 / range);
     }
-    double high;
-    cv::minMaxLoc(clean, nullptr, &high);
-    clean = cv::max((clean - s.noiseFloor) * (255 / std::max(1.0, high - s.noiseFloor)), 0);
-    return clean;
+    const float floor = std::min(s.noiseFloor, 254.f);
+    return cv::min(cv::max((clean - floor) * (255 / (255 - floor)), 0), 255);
 }
 
 } // namespace
@@ -369,7 +402,9 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     a.corners = quad;
 
     image.convertTo(image, CV_32F);
-    cv::normalize(image, image, 0, 255, cv::NORM_MINMAX);
+    // White is the paper. Stretching the loudest point to white instead would change every level.
+    const cv::Mat range = paperAround(gray, toFlat, columns, float(high)) - low;
+    image = cv::min((image - low).mul(255 / range), 255);
     image = denoise(image, s);
     // What the frame does not show is silent.
     cv::Mat hidden;
