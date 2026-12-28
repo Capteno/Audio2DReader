@@ -206,6 +206,48 @@ int main() {
         check(std::abs(column[0].x - column[1].x) < 2, "its columns do not lean");
     }
 
+    // The disc: drawn, filmed at an angle in any position, and read where its needle is.
+    cv::Mat scale(kMelBands, 700, CV_8U, cv::Scalar(20));  // one note after the other, going up
+    for (int x = 0; x < scale.cols; ++x) cv::line(scale, {x, 40 + x / 100 * 25}, {x, 42 + x / 100 * 25}, 230);
+    const cv::Mat record = drawDisc(scale);
+    check(isDisc(record) && !isDisc(scale) && discColumns(record) == scale.cols, "a disc is told from a strip, with its length");
+    Settings asDisc;
+    asDisc.shape = Shape::Disc;
+    const auto shoot = [&](float part, float tilt, cv::Size size) {
+        return film(record, {{0, 0.5f, 0.52f, 0.85f, -360 * discTurn(part), tilt, -tilt}}, 0, size, {0, 1.5f, 0, 5, 0.2f});
+    };
+    for (const float part : {0.07f, 0.36f, 0.64f, 0.93f})
+        for (const float tilt : {0.f, 14.f}) {
+            const Analysis seen = analyse(shoot(part, tilt, tilt ? cv::Size(1920, 1080) : hd), asDisc);
+            check(!seen.rim.empty() && std::abs(seen.turn - discTurn(part)) < 0.003, "the needle knows where it is");
+            cv::Point note;
+            cv::minMaxLoc(seen.sonogram.col(seen.cursor), nullptr, nullptr, nullptr, &note);
+            check(std::abs(note.y - (41 + int(part * 7) * 25)) <= 2, "a disc is read at the right band");
+        }
+    const Analysis start = analyse(shoot(0.01f, 0, hd), asDisc), end = analyse(shoot(0.99f, 0, hd), asDisc);
+    float round = 0;
+    const cv::Mat around = columnsBetween(end, start, asDisc, &round);
+    check(round > 0 && round < 0.06f * kTurnColumns, "a disc goes round through its notch");
+    check(cv::countNonZero(around.col(around.cols / 2)) == 0 && cv::sum(around.col(0))[0] > 0, "the notch is silent");
+    check(analyse(film(beats, scan, 1, hd, {}), asDisc).rim.empty() && analyse(paper(corners, band), asDisc).rim.empty(), "a strip is not a disc");
+
+    Drawing minute;
+    minute.sound.resize(60 * kSampleRate);
+    minute.to = 60;
+    minute.reshape(Shape::Disc);
+    check(minute.to - minute.from == kDiscSeconds / 2, "a long sound is cut to fit on a disc");
+    minute.select(10, 60);
+    check(minute.from == 10 && minute.to == 10 + kDiscSeconds, "a disc holds no more");
+
+    // A phone that flips its picture must not move the needle on the disc.
+    const cv::Mat held = shoot(0.36f, 0, hd);
+    cv::Mat flipped;
+    cv::rotate(held, flipped, cv::ROTATE_90_CLOCKWISE);
+    const Analysis straight = analyse(held, asDisc);
+    asDisc.needle = cameraFlip(straight.turn, analyse(flipped, asDisc).turn);
+    check(asDisc.needle != 0 && std::abs(analyse(flipped, asDisc).centre - straight.centre) < 6, "a flip of the camera is undone");
+    check(cameraFlip(0.98f, 0.02f) == 0 && cameraFlip(0.4f, 0.3f) == 0, "turning the disc is not a flip");
+
     // The hand moves the view by a few pixels, never the same way twice. Blur keeps a line at its band.
     const CameraKey still{0, 0.5f, 0.5f, 0.6f};
     float furthest = 0;

@@ -34,15 +34,17 @@ void Drawing::open(const std::filesystem::path& path) {
     sound = std::move(loaded);
     originalRate = 0;
     original = readSound(path, originalRate);
+    show(overview, drawSonogram(sound, 0));
     from = 0;
     to = duration();
+    reshape(shape);
     draw();
-    show(overview, bare);
     playhead = 0;
 }
 
 void Drawing::draw() {
     bare = drawSonogram({sound.begin() + sample(from), sound.begin() + sample(to)}, 0);
+    if (shape == Shape::Disc) bare = drawDisc(bare);
     refresh = false;
     addMargin();
 }
@@ -55,18 +57,24 @@ void Drawing::addMargin() {
 
 void Drawing::select(float start, float end) {
     from = std::clamp(start, 0.f, duration() - shortest());
-    to = std::clamp(end, from + shortest(), duration());
+    to = std::clamp(end, from + shortest(), std::min(duration(), from + longest()));
     refresh = true;
+}
+
+void Drawing::reshape(Shape next) {
+    shape = next;
+    refresh = true;
+    if (to - from > longest()) select(from, from + kDiscSeconds / 2);  // half as long reads better
 }
 
 void Drawing::show(Texture& texture, const cv::Mat& image) {
     cv::Mat narrow = image;
-    if (image.cols > 4096) cv::resize(image, narrow, {4096, image.rows}, 0, 0, cv::INTER_AREA);
+    if (image.cols > 4096) cv::resize(image, narrow, {4096, std::min(image.rows, 4096)}, 0, 0, cv::INTER_AREA);
     texture.upload(narrow);
 }
 
 void Drawing::save() {
-    const auto target = freeName(source, "_sonogram", ".png");
+    const auto target = freeName(source, shape == Shape::Disc ? "_disc" : "_sonogram", ".png");
     std::vector<uchar> png;
     cv::imencode(".png", image, png);
     std::ofstream file(target, std::ios::binary);  // cv::imwrite does not take accents in paths
@@ -105,7 +113,9 @@ int Studio::addKey() {
 
 double Studio::tempo() const {
     const double from = std::max(0.0, time - 0.02), to = std::min(duration(), time + 0.02);
-    return (cameraAt(keys, to).x - cameraAt(keys, from).x) / (to - from) * seconds();
+    const CameraKey a = cameraAt(keys, from), b = cameraAt(keys, to);
+    const float part = shape == Shape::Disc ? (a.rotation - b.rotation) / 360 / (discTurn(1) - discTurn(0)) : b.x - a.x;
+    return part / (to - from) * length;
 }
 
 void Studio::stretchTo(double wanted) {
@@ -148,16 +158,27 @@ void Studio::film(const std::filesystem::path& path, const cv::Mat& image, bool 
             : trimmed.cols > 32000 ? "This sonogram is too long"  // limit of cv::warpPerspective
             : "";
     if (!message.empty()) return;
-    const double tempo = sonogram.empty() ? 1 : seconds() / duration();
-    keepMotion &= path == source;
+    const double tempo = sonogram.empty() ? 1 : length / duration();
+    const Shape next = isDisc(trimmed) ? Shape::Disc : Shape::Strip;
+    keepMotion &= path == source && next == shape;
     source = path;
+    shape = next;
     sonogram = trimmed.clone();
+    double columns = double(trimmed.cols) / trimmed.rows * kMelBands;
+    if (shape == Shape::Disc) {
+        columns = discColumns(trimmed);
+        // Finer than any frame shows, it would only film slower.
+        if (trimmed.cols > 2000) cv::resize(trimmed, sonogram, {2000, 2000}, 0, 0, cv::INTER_AREA);
+    }
+    length = columns * Synth::kHop / kSampleRate;
     output.outcome = 0;
     if (!keepMotion) {
-        keys = {{0, 0}, {std::max(0.1, seconds()), 1}};
+        const double end = std::max(0.1, length);
+        if (shape == Shape::Disc) keys = {{0, 0.5f, 0.5f, 0.88f, -360 * discTurn(0)}, {end, 0.5f, 0.5f, 0.88f, -360 * discTurn(1)}};
+        else keys = {{0, 0}, {end, 1}};
         time = 0;
     } else {
-        stretchTo(std::max(0.1 * keys.size(), seconds() / tempo));
+        stretchTo(std::max(0.1 * keys.size(), length / tempo));
     }
     playing = false;
     refresh = true;
@@ -291,6 +312,8 @@ void App::watch(const std::string& title) {
     message.clear();
     if (!output.writing()) output.outcome = 0;
     motion = {};
+    settings.needle = 0;
+    turnSeen = -1;
     direction = 1;
     frame = {};
     analysis = {};
@@ -315,7 +338,7 @@ void App::updateLive() {
         interval += 0.2 * (std::clamp(std::chrono::duration<double>(taken - before).count(), 0.01, 0.1) - interval);
         float travel = 0;
         columns = look(next, &travel);
-        motion.add(travel, now);
+        motion.add(settings.shape == Shape::Disc ? travel / 2 : travel, now);  // a disc has finer columns
     } else if (!camera.running()) {
         closeCamera();
         message = "This camera gives no image. Another program may be using it";
@@ -335,6 +358,16 @@ cv::Mat App::look(const cv::Mat& next, float* travel) {
     refresh = false;
     const auto start = std::chrono::steady_clock::now();
     Analysis now = analyse(frame, settings);
+    if (live && !now.rim.empty()) {
+        const double when = glfwGetTime();
+        const float flip = when - turnSeen < 1 ? cameraFlip(turn, now.turn) : 0;
+        turn = now.turn;
+        turnSeen = when;
+        if (flip != 0) {
+            settings.needle += flip;
+            now = analyse(frame, settings);
+        }
+    }
     const cv::Mat columns = columnsBetween(analysis, now, settings, travel);
     analysis = std::move(now);
     analysisMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -350,6 +383,7 @@ void App::restart(const std::filesystem::path& path, const std::string& title) {
     name = title;
     output.outcome = 0;
     waiting = false;
+    settings.needle = 0;
     position = 0;
     direction = 1;
     shown = -1;
@@ -395,6 +429,11 @@ void App::update(double elapsed) {
     const bool moved = index != shown, changed = moved || refresh;
     const int steps = std::clamp(std::abs(index - shown), 1, 4);  // fast playback skips frames
     cv::Mat columns = analysis.mel;
+    if (shown < 0) {  // a new video: only a disc is found as one
+        Settings disc = settings;
+        disc.shape = Shape::Disc;
+        settings.shape = analyse(video.frame(index), disc).rim.empty() ? Shape::Strip : Shape::Disc;
+    }
     if (changed) {
         columns = look(moved ? video.frame(index) : frame);
         shown = index;

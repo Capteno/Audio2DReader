@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera.h"
+#include "disc.h"
 #include "sonogram.h"
 #include "sound.h"
 #include "video.h"
@@ -38,6 +39,7 @@ struct Drawing {
     float anchor = 0;        // where the mouse was pressed
     bool dragged = false;
     int margin = 60;         // in pixels
+    Shape shape = Shape::Strip;
     cv::Mat bare, image;     // without and with its margin
     float playhead = 0;      // in seconds
     bool playing = false;
@@ -47,12 +49,14 @@ struct Drawing {
 
     float duration() const { return float(sound.size()) / kSampleRate; }
     float shortest() const { return std::min(0.1f, duration()); }
+    float longest() const { return shape == Shape::Disc ? std::min(kDiscSeconds, duration()) : duration(); }
 
     void open(const std::filesystem::path& path);
     void draw();
     void addMargin();
     size_t sample(float time) const { return std::min(sound.size(), size_t(time * kSampleRate + 0.5f)); }
     void select(float start, float end);
+    void reshape(Shape next);
     // Long sounds are wider than what graphics cards accept.
     static void show(Texture& texture, const cv::Mat& image);
     void save();
@@ -75,6 +79,8 @@ struct Export {
 struct Studio {
     std::filesystem::path source;
     cv::Mat sonogram;
+    Shape shape = Shape::Strip;
+    double length = 0;  // of the original sound, in seconds
     std::vector<CameraKey> keys;
     Flaws flaws;
     double time = 0;
@@ -94,7 +100,6 @@ struct Studio {
     int addKey();
     // Columns read per second, 1 being the tempo of the original sound.
     double tempo() const;
-    double seconds() const { return double(sonogram.cols) / sonogram.rows * kMelBands * Synth::kHop / kSampleRate; }
 
     void stretchTo(double wanted);
 
@@ -151,6 +156,8 @@ struct App {
     Motion motion;
     Camera::Clock::time_point taken;
     double interval = 1 / 30.0;  // between two images, in seconds
+    float turn = 0;              // of the disc, when it was last seen
+    double turnSeen = -1;
     double delayMs = 0;          // from the arrival of an image to its sound
 
     cv::Mat frame;

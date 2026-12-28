@@ -64,6 +64,19 @@ void drawHint(ImVec2 area, const char* text) {
     draw->AddText(ImVec2(origin.x + (area.x - size.x) / 2, origin.y + (area.y - size.y) / 2), ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
 }
 
+// Returns true when another shape is picked.
+bool drawShape(Shape& shape) {
+    int picked = int(shape);
+    ImGui::RadioButton("Strip", &picked, int(Shape::Strip));
+    ImGui::SetItemTooltip("Time runs from left to right: slide the phone along");
+    ImGui::SameLine();
+    ImGui::RadioButton("Disc", &picked, int(Shape::Disc));
+    ImGui::SetItemTooltip("Time runs clockwise from the white notch: turn the sheet or the phone, with the whole disc in view");
+    if (picked == int(shape)) return false;
+    shape = Shape(picked);
+    return true;
+}
+
 // The image as it will be exported.
 void drawSheet(const Drawing& drawing, ImVec2 area) {
     const float scale = std::min({area.x / drawing.image.cols, area.y / drawing.image.rows, 2.f});
@@ -73,6 +86,12 @@ void drawSheet(const Drawing& drawing, ImVec2 area) {
     draw->AddImage(ImTextureID(drawing.preview.id), origin, ImVec2(origin.x + size.x, origin.y + size.y));
     if (drawing.playhead < drawing.from || drawing.playhead > drawing.to) return;
     const float along = (drawing.playhead - drawing.from) / (drawing.to - drawing.from);
+    if (drawing.shape == Shape::Disc) {
+        const float angle = float(2 * CV_PI) * discTurn(along), radius = drawing.bare.cols * scale / 2;
+        const auto at = [&](float r) { return ImVec2(origin.x + size.x / 2 + r * radius * std::sin(angle), origin.y + size.y / 2 - r * radius * std::cos(angle)); };
+        draw->AddLine(at(kHole), at(1), IM_COL32(255, 70, 70, 255), 2);
+        return;
+    }
     const float x = origin.x + (drawing.margin + along * drawing.bare.cols) * scale, top = origin.y + drawing.margin * scale;
     draw->AddLine(ImVec2(x, top), ImVec2(x, top + drawing.bare.rows * scale), IM_COL32(255, 70, 70, 255), 2);
 }
@@ -113,14 +132,14 @@ void drawImage(App& app, ImVec2 area) {
     const auto at = [&](auto point) { return ImVec2(origin.x + point.x * scale, origin.y + point.y * scale); };
     draw->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
     const Analysis& a = app.analysis;
-    if (app.showContour)
-        for (size_t i = 0; i < a.contour.size(); ++i)
-            draw->AddLine(at(a.contour[i]), at(a.contour[(i + 1) % a.contour.size()]), IM_COL32(255, 170, 40, 255), 2);
-    if (app.showOutline)
-        for (size_t i = 0; i < a.corners.size(); ++i) {
-            draw->AddLine(at(a.corners[i]), at(a.corners[(i + 1) % 4]), IM_COL32(60, 220, 110, 255), 2);
-            draw->AddCircleFilled(at(a.corners[i]), 5, IM_COL32(60, 220, 110, 255));
-        }
+    const auto polygon = [&](const auto& points, ImU32 color) {
+        for (size_t i = 0; i < points.size(); ++i) draw->AddLine(at(points[i]), at(points[(i + 1) % points.size()]), color, 2);
+    };
+    if (app.showContour) polygon(a.contour, IM_COL32(255, 170, 40, 255));
+    if (app.showOutline) {
+        for (const auto* points : {&a.corners, &a.rim, &a.hole}) polygon(*points, IM_COL32(60, 220, 110, 255));
+        for (const auto& corner : a.corners) draw->AddCircleFilled(at(corner), 5, IM_COL32(60, 220, 110, 255));
+    }
     if (app.showCursor && a.cursor >= 0)
         draw->AddLine(at(a.cursorTop), at(a.cursorBottom), IM_COL32(255, 70, 70, 255), 3);
     draw->PopClipRect();
@@ -183,7 +202,7 @@ void drawSoundTransport(App& app) {
         case 2: if (!d.playing) app.toggleSound(); break;
         case 3: app.playSound(d.from, d.to); break;
         case 4: d.select(d.playhead, d.playhead < d.to ? d.to : d.duration()); break;
-        case 5: d.select(d.playhead > d.from ? d.from : 0, d.playhead); break;
+        case 5: d.select(std::max(d.playhead > d.from ? d.from : 0, d.playhead - d.longest()), d.playhead); break;
     }
 }
 
@@ -253,10 +272,16 @@ void drawDrawingPanel(App& app) {
         d.playOriginal = original;
         app.seekSound(d.playhead);
     }
+    section("Shape");
+    Shape shape = d.shape;
+    if (drawShape(shape)) d.reshape(shape);
     section("Part to draw");
-    d.refresh |= ImGui::SliderFloat("Start", &d.from, 0, d.to - d.shortest(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-    d.refresh |= ImGui::SliderFloat("End", &d.to, d.from + d.shortest(), d.duration(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+    d.refresh |= ImGui::SliderFloat("Start", &d.from, std::max(0.f, d.to - d.longest()), d.to - d.shortest(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+    d.refresh |= ImGui::SliderFloat("End", &d.to, d.from + d.shortest(), std::min(d.duration(), d.from + d.longest()), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::BeginDisabled(d.duration() > d.longest());
     if (ImGui::Button("Whole sound")) d.select(0, d.duration());
+    ImGui::EndDisabled();
+    if (d.duration() > d.longest()) ImGui::TextDisabled("A disc holds %.0f s at most", kDiscSeconds);
     section("Image");
     if (ImGui::SliderInt("White border", &d.margin, 0, 200, "%d px", ImGuiSliderFlags_AlwaysClamp)) d.addMargin();
     ImGui::SetItemTooltip("The reader needs white around the sonogram: use 0 only on white paper");
@@ -296,6 +321,12 @@ void drawPanel(App& app) {
     if (!app.live) ImGui::SliderFloat("Speed", &app.speed, 0.1f, 2, "x %.2f", ImGuiSliderFlags_AlwaysClamp);
     drawVolume(app.speaker);
 
+    section("Shape");
+    if (drawShape(app.settings.shape)) {
+        app.settings.needle = 0;
+        app.analysis = {};
+        app.refresh = !app.frame.empty();
+    }
     section("View");
     app.refresh |= ImGui::Combo("Image", &app.view, "Original\0Threshold\0Closed\0");
     ImGui::Checkbox("Outline", &app.showOutline);
@@ -307,7 +338,9 @@ void drawPanel(App& app) {
     Settings& s = app.settings;
     section("Detection");
     app.refresh |= ImGui::SliderInt("Threshold", &s.thresholdOffset, -100, 100, "%+d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::BeginDisabled(s.shape == Shape::Disc);
     app.refresh |= ImGui::SliderInt("Closing", &s.closing, 1, 80, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
 
     section("Sonogram to sound");
     app.refresh |= ImGui::DragFloatRange2("Levels", &s.minDb, &s.maxDb, 0.5f, -60, 90, "%.0f dB", "%.0f dB",
@@ -315,7 +348,7 @@ void drawPanel(App& app) {
     app.refresh |= ImGui::SliderFloat("Noise floor", &s.noiseFloor, 0, 100, "%.0f", ImGuiSliderFlags_AlwaysClamp);
     app.refresh |= ImGui::Checkbox("Remove the background", &s.removeBackground);
     if (ImGui::Button("Reset")) {
-        s = {};
+        s = {.shape = s.shape, .needle = s.needle};
         app.refresh = true;
     }
     ImGui::PopItemWidth();
@@ -467,7 +500,7 @@ void drawStudioPanel(App& app) {
     float duration = float(studio.duration());
     if (ImGui::DragFloat("Duration", &duration, 0.02f, 0.1f * studio.keys.size(), 600, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
         studio.stretchTo(duration);
-    if (ImGui::Button("Original tempo")) studio.stretchTo(std::max(0.1 * studio.keys.size(), studio.seconds()));
+    if (ImGui::Button("Original tempo")) studio.stretchTo(std::max(0.1 * studio.keys.size(), studio.length));
     ImGui::SetItemTooltip("Sets the duration to the one of the sound");
     studio.refresh |= ImGui::Combo("Size", &studio.size, "1280 x 720\0" "1920 x 1080\0");
     ImGui::Combo("Rate", &studio.rate, "30 fps\0" "60 fps\0");
@@ -480,7 +513,8 @@ void drawStudioPanel(App& app) {
     changed |= ImGui::SliderFloat("Position Y", &y, -50, 150, "%.1f %%", clamp);
     changed |= ImGui::SliderFloat("Zoom", &zoom, 10, 300, "%.0f %%", clamp | ImGuiSliderFlags_Logarithmic);
     ImGui::SetItemTooltip("Height of the sonogram in the frame");
-    changed |= ImGui::SliderFloat("Rotation", &view.rotation, -90, 90, "%.1f deg", clamp);
+    const float most = studio.shape == Shape::Disc ? 360.f : 90.f;
+    changed |= ImGui::SliderFloat("Rotation", &view.rotation, -most, most, "%.1f deg", clamp);
     changed |= ImGui::SliderFloat("Tilt X", &view.tiltX, -kMaxTilt, kMaxTilt, "%.1f deg", clamp);
     changed |= ImGui::SliderFloat("Tilt Y", &view.tiltY, -kMaxTilt, kMaxTilt, "%.1f deg", clamp);
     if (changed) {

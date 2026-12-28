@@ -5,7 +5,12 @@
 constexpr int kMelBands = 256;
 constexpr float kFocal = 0.8f;  // focal length of a phone filming, in longer sides of the frame: it sees 64 degrees
 
+// How the sonogram is laid out on the paper. Each has its file: strip.h and disc.h.
+enum class Shape { Strip, Disc };
+
 struct Settings {
+    Shape shape           = Shape::Strip;
+    float needle          = 0;    // where the cursor reads a disc, in turns clockwise from its top
     int   thresholdOffset = 0;    // added to the Otsu threshold
     int   closing         = 50;   // iterations; fills the bright parts of the sonogram
     bool  removeBackground = true; // glare and washed-out ink make black look grey
@@ -17,9 +22,11 @@ struct Settings {
 struct Analysis {
     cv::Mat threshold, closed;         // at most 960 pixels wide or high, unlike the coordinates below, which are the frame's
     std::vector<cv::Point> contour;
-    std::vector<cv::Point2f> corners;  // top-left, top-right, bottom-right, bottom-left; empty if not found
-    cv::Mat sonogram;                  // rectified, kMelBands rows, low frequencies on top
-    float centre = 0;                  // sonogram column under the centre of the frame, even outside
+    std::vector<cv::Point2f> corners;  // of a strip: top-left, top-right, bottom-right, bottom-left; empty if not found
+    std::vector<cv::Point2f> rim, hole;  // outlines of a disc; empty if not found
+    float turn = 0;                    // of a disc: what lies at its top, in turns clockwise from its notch
+    cv::Mat sonogram;                  // rectified, kMelBands rows, low frequencies on top; empty if not found
+    float centre = 0;                  // sonogram column under the cursor, even outside
     int cursor = -1;                   // the same, -1 if outside
     cv::Point2f cursorTop, cursorBottom;
     cv::Mat mel;                       // power per mel band at the cursor; empty if there is none
@@ -30,3 +37,6 @@ Analysis analyse(const cv::Mat& bgr, const Settings& settings);
 // The columns the cursor crosses from one frame to the next, evenly spaced in time, as power per mel band.
 // Only the column of `to` if the motion between them is not found. Otherwise `travel` receives it, in columns.
 cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& settings, float* travel = nullptr);
+
+// From grey levels.
+cv::Mat toPower(const cv::Mat& levels, const Settings& settings);
