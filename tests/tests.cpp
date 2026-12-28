@@ -241,17 +241,30 @@ int main() {
         app.tab = kFilm;
         app.studio.film(file, strokes, false);
         app.studio.write();
-        const auto target = app.studio.target;
+        const auto target = app.studio.output.target;
         app.listen();
-        check(app.tab == kListen && app.studio.writing(), "listening does not stop the export");
+        check(app.tab == kListen && app.studio.output.writing(), "listening does not stop the export");
         app.show(kDraw);
         app.studio.film("other.png", beats, false);
-        check(app.studio.writing() && !app.studio.message.empty() && app.studio.source == file, "filming again waits for the export");
-        while (app.studio.writing()) std::this_thread::yield();
-        check(app.studio.outcome == 2 && std::filesystem::exists(target), "the export is saved");
+        check(app.studio.output.writing() && !app.studio.message.empty() && app.studio.source == file, "filming again waits for the export");
+        while (app.studio.output.writing()) std::this_thread::yield();
+        check(app.studio.output.outcome == 2 && std::filesystem::exists(target), "the export is saved");
         app.studio.film("other.png", beats, false);
         check(app.studio.message.empty() && app.studio.sonogram.cols == beats.cols, "then something else can be filmed");
         std::filesystem::remove(target);
+
+        while (!app.video.finished()) std::this_thread::yield();
+        app.write();
+        const auto wav = app.output.target;
+        app.open("other.mp4");
+        check(app.output.writing() && !app.message.empty() && app.source == file, "opening a video waits for the export of the sound");
+        while (app.output.writing()) std::this_thread::yield();
+        const auto heardSound = readSound(wav);
+        check(app.output.outcome == 2 && std::abs(double(heardSound.size()) / kSampleRate - app.video.loaded() / app.video.fps() - 0.2) < 0.01,
+              "the exported sound lasts as long as the video");
+        const std::vector<float> steady(heardSound.begin(), heardSound.end() - kSampleRate / 2);
+        check(std::abs(loudestHz(steady) - expected) < 0.05 * expected, "it has the right pitch");
+        std::filesystem::remove(wav);
     }
     glfwTerminate();
 }

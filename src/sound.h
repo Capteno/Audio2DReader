@@ -31,6 +31,7 @@ struct Speaker {
 
     // The device runs at the rate of the clip, so that every clip takes the same path. The synthesis needs kSampleRate.
     void play(const float* samples, size_t from, size_t to, ma_uint32 rate);
+    static float level(float sample, float volume);  // from the synthesis to the speaker
     std::pair<float, float> progress();  // where the clip is and where it ends, in seconds
 };
 
@@ -42,6 +43,9 @@ std::filesystem::path pickFile(const wchar_t* filter);
 // In mono. A rate of 0 keeps the rate of the file, and receives it.
 std::vector<float> readSound(const std::filesystem::path& path, ma_uint32& rate);
 std::vector<float> readSound(const std::filesystem::path& path);
+
+// Writes a WAV file. Returns false when it fails, and then leaves no file.
+bool writeSound(const std::filesystem::path& path, const std::vector<float>& sound);
 
 // Next to the source, without overwriting: name_video.mp4, then name_video2.mp4...
 std::filesystem::path freeName(const std::filesystem::path& source, const std::string& suffix, const std::string& extension);

@@ -75,6 +75,22 @@ void Drawing::save() {
     message = (file ? "Saved " : "Cannot write ") + utf8(target.filename());
 }
 
+void Export::start(const std::filesystem::path& path, int count, std::function<bool(std::stop_token)> write) {
+    target = path;
+    outcome = 1;
+    written = 0;
+    total = count;
+    writer = std::jthread([this, write](std::stop_token stop) {
+        bool ok = false;
+        try {
+            ok = write(stop);
+        } catch (const std::exception&) {
+            // Not enough memory.
+        }
+        outcome = ok ? 2 : stop.stop_requested() ? 0 : 3;
+    });
+}
+
 int Studio::keyAt(double when) const {
     for (size_t i = 0; i < keys.size(); ++i)
         if (std::abs(keys[i].time - when) < 0.5 / 60) return int(i);
@@ -127,7 +143,7 @@ void Studio::open(const std::filesystem::path& path) {
 
 void Studio::film(const std::filesystem::path& path, const cv::Mat& image, bool keepMotion) {
     const cv::Mat trimmed = withoutMargin(image);
-    message = writing() ? "Wait for the end of the export"
+    message = output.writing() ? "Wait for the end of the export"
             : trimmed.cols < 8 || trimmed.rows < 8 ? "No sonogram in this image"
             : trimmed.cols > 32000 ? "This sonogram is too long"  // limit of cv::warpPerspective
             : "";
@@ -136,7 +152,7 @@ void Studio::film(const std::filesystem::path& path, const cv::Mat& image, bool 
     keepMotion &= path == source;
     source = path;
     sonogram = trimmed.clone();
-    outcome = 0;
+    output.outcome = 0;
     if (!keepMotion) {
         keys = {{0, 0}, {std::max(0.1, seconds()), 1}};
         time = 0;
@@ -148,13 +164,9 @@ void Studio::film(const std::filesystem::path& path, const cv::Mat& image, bool 
 }
 
 void Studio::write() {
-    target = freeName(source, "_video", ".mp4");
-    outcome = 1;
-    written = 0;
-    total = frames();
-    writer = std::jthread([this, path = target, image = sonogram, motion = keys, flaws = flaws, area = frame(), rate = fps()](std::stop_token stop) {
-        const bool ok = writeVideo(path, image, motion, flaws, area, rate, written, stop);
-        outcome = ok ? 2 : stop.stop_requested() ? 0 : 3;
+    const auto path = freeName(source, "_video", ".mp4");
+    output.start(path, frames(), [this, path, image = sonogram, motion = keys, flaws = flaws, area = frame(), rate = fps()](std::stop_token stop) {
+        return writeVideo(path, image, motion, flaws, area, rate, output.written, stop);
     });
 }
 
@@ -212,25 +224,57 @@ void App::openAny(const std::filesystem::path& path) {
     show(image || (sound && tab == kFilm) ? kFilm : sound ? kDraw : kListen);
     if (tab == kDraw) drawing.open(path);
     if (tab == kFilm) studio.open(path);
-    if (tab == kListen) open(utf8(path));
+    if (tab == kListen) open(path);
 }
 
-void App::open(const std::string& path) {
-    video.open(path);
-    const auto* bytes = reinterpret_cast<const char8_t*>(path.c_str());
-    restart(utf8(std::filesystem::path(bytes).filename()));
+void App::open(const std::filesystem::path& path) {
+    if (busy()) return;
+    video.open(utf8(path));
+    restart(path, utf8(path.filename()));
 }
 
 void App::listen() {
     show(kListen);
+    if (busy()) return;
     video.make(studio.frames(), studio.fps(), [image = studio.sonogram, keys = studio.keys, area = studio.frame(), fps = studio.fps(),
                                                flaws = studio.flaws](int i) { return film(image, keys, double(i) / fps, area, flaws); });
-    restart(utf8(studio.source.filename()) + ", filmed");
+    restart(studio.source, utf8(studio.source.filename()) + ", filmed");
 }
 
-void App::restart(const std::string& title) {
+bool App::busy() {
+    message = output.writing() ? "Wait for the end of the export" : "";
+    return output.writing();
+}
+
+void App::write() {
+    const auto path = freeName(source, "_sound", ".wav");
+    const int count = video.loaded();
+    output.start(path, count, [this, path, count, settings = settings, rate = video.fps() * speed](std::stop_token stop) {
+        std::vector<cv::Mat> columns(count);
+        cv::parallel_for_({0, count}, [&](const cv::Range& range) {
+            for (int i = range.start; i < range.end && !stop.stop_requested(); ++i, ++output.written) columns[i] = analyse(video.frame(i), settings).mel;
+        });
+        if (stop.stop_requested()) return false;
+        Synth synth;
+        std::vector<float> sound;
+        const auto play = [&](const cv::Mat& column, double seconds, double until) {
+            const size_t size = sound.size();
+            sound.resize(size_t(until * kSampleRate));
+            synth.setTarget(column, seconds);
+            synth.render(sound.data() + size, int(sound.size() - size));
+        };
+        for (int i = 0; i < count; ++i) play(columns[i], 1 / rate, (i + 1) / rate);
+        play({}, 0.05, count / rate + 0.2);  // the last note fades
+        for (float& sample : sound) sample = Speaker::level(sample, 0.7f);
+        return writeSound(path, sound);
+    });
+}
+
+void App::restart(const std::filesystem::path& path, const std::string& title) {
     pause();
+    source = path;
     name = title;
+    output.outcome = 0;
     waiting = false;
     position = 0;
     direction = 1;

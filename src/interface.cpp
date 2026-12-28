@@ -257,8 +257,10 @@ void drawDrawingPanel(App& app) {
 }
 
 void drawPanel(App& app) {
+    ImGui::BeginDisabled(app.output.writing());
     const auto path = drawSource(app, "Open a video...", L"Videos\0*.mp4;*.mov;*.avi;*.mkv;*.wmv;*.m4v\0All files\0*.*\0", app.name);
-    if (!path.empty()) app.open(utf8(path));
+    ImGui::EndDisabled();
+    if (!path.empty()) app.open(path);
     if (app.name.empty()) return;
 
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
@@ -425,7 +427,7 @@ void drawStudioTransport(Studio& studio) {
 
 void drawStudioPanel(App& app) {
     Studio& studio = app.studio;
-    ImGui::BeginDisabled(studio.writing());
+    ImGui::BeginDisabled(studio.output.writing());
     const auto path = drawSource(app, "Open a sonogram or a sound...", L"Sonograms and sounds\0*.png;*.jpg;*.jpeg;*.bmp;*.wav;*.mp3;*.flac\0All files\0*.*\0",
                                  utf8(studio.source.filename()));
     ImGui::EndDisabled();
@@ -479,7 +481,7 @@ void drawExport(App& app) {
     if (app.tab == kDraw) {
         ImGui::BeginDisabled(app.drawing.image.empty());
         if (ImGui::Button("Export the image", wide)) app.drawing.save();
-        ImGui::BeginDisabled(app.studio.writing());
+        ImGui::BeginDisabled(app.studio.output.writing());
         if (accentButton("Film it  >", wide)) {
             app.studio.film(app.drawing.source, app.drawing.bare, true);
             if (app.studio.message.empty()) app.show(kFilm);
@@ -487,23 +489,26 @@ void drawExport(App& app) {
         }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
-        ImGui::TextWrapped("%s", app.studio.writing() ? "A video is being exported" : app.drawing.message.c_str());
+        ImGui::TextWrapped("%s", app.studio.output.writing() ? "A video is being exported" : app.drawing.message.c_str());
         return;
     }
-    Studio& studio = app.studio;
-    const int outcome = studio.outcome;
-    ImGui::BeginDisabled(studio.sonogram.empty());
+    const bool film = app.tab == kFilm;
+    Export& output = film ? app.studio.output : app.output;
+    const int outcome = output.outcome;
+    ImGui::BeginDisabled(film ? app.studio.sonogram.empty() : !app.video.finished() || !app.video.loaded());
     if (outcome == 1) {
-        ImGui::ProgressBar(studio.progress(), ImVec2(-ImGui::GetFontSize() * 5, 0));
+        ImGui::ProgressBar(output.progress(), ImVec2(-ImGui::GetFontSize() * 5, 0));
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", wide)) studio.writer.request_stop();
-    } else if (ImGui::Button("Export the video", wide)) {
-        studio.write();
+        if (ImGui::Button("Cancel", wide)) output.writer.request_stop();
+    } else if (ImGui::Button(film ? "Export the video" : "Export the sound", wide)) {
+        film ? app.studio.write() : app.write();
     }
-    if (accentButton("Listen to it  >", wide)) app.listen();
+    if (!film) ImGui::SetItemTooltip("The whole video, forward, at the speed above");
+    if (film && accentButton("Listen to it  >", wide)) app.listen();
     ImGui::EndDisabled();
-    ImGui::TextWrapped("%s", (outcome == 2 ? "Saved " + utf8(studio.target.filename())
-                              : outcome == 3 ? "The video could not be written" : studio.message).c_str());
+    const std::string& message = film ? app.studio.message : app.message;
+    ImGui::TextWrapped("%s", (outcome == 2 ? "Saved " + utf8(output.target.filename())
+                              : outcome == 3 ? "The file could not be written" : message).c_str());
 }
 
 // The three steps, in order.
@@ -518,7 +523,8 @@ void drawTabs(App& app) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4());
     for (int i = 0; i < 3; ++i) {
         std::string label = names[i];
-        if (i == kFilm && app.studio.writing()) label += "   " + std::to_string(int(app.studio.progress() * 100)) + " %";
+        const Export& output = i == kFilm ? app.studio.output : app.output;
+        if (i != kDraw && output.writing()) label += "   " + std::to_string(int(output.progress() * 100)) + " %";
         label += "###tab" + std::to_string(i);
         if (app.tab == i ? accentButton(label.c_str(), size) : ImGui::Button(label.c_str(), size)) app.show(i);
         ImGui::SetItemTooltip("%s", help[i]);
@@ -586,12 +592,12 @@ void drawWindow(App& app) {
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_PopupBg));
     ImGui::BeginChild("panel", {}, ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::BeginChild("settings", ImVec2(0, app.tab == kListen ? 0 : -4 * ImGui::GetFrameHeightWithSpacing()));
+    ImGui::BeginChild("settings", ImVec2(0, -4 * ImGui::GetFrameHeightWithSpacing()));
     if (app.tab == kDraw) drawDrawingPanel(app);
     if (app.tab == kFilm) drawStudioPanel(app);
     if (app.tab == kListen) drawPanel(app);
     ImGui::EndChild();
-    if (app.tab != kListen) drawExport(app);
+    drawExport(app);
     ImGui::EndChild();
     ImGui::PopStyleColor();
     ImGui::End();

@@ -32,7 +32,7 @@ The tabs follow the path of a sound. Each one keeps its work while you use anoth
 
 1. **Draw** turns a WAV, MP3 or FLAC file, or a part of it, into a sonogram to print. Play the sound to find the part, and select it with the mouse. The PNG image has the format the reader needs, on a white border of the size you choose. One second of sound is 86 pixels wide, so short parts work best. Keep the proportions when printing.
 2. **Film** makes a video of a sonogram as if a phone moved over it. It starts with a scan at the original tempo. To change the motion, pick a time on the timeline and frame the view: position, zoom, rotation and tilt are stored together as a key, and the camera moves smoothly between keys. Shake, blur, motion blur, noise and shadow make the whole video look filmed by hand.
-3. **Listen** plays the video of a sonogram, from a real phone or straight from the previous step, without exporting it. The side panel sets the speed and volume, shows the detection steps, and exposes the detection and noise settings.
+3. **Listen** plays the video of a sonogram, from a real phone or straight from the previous step, without exporting it. The side panel sets the speed and volume, shows the detection steps, and exposes the detection and noise settings. The sound of the whole video can be exported as a WAV file.
 
 Exports are saved next to the source and never overwrite a file.
 

@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -57,6 +58,19 @@ struct Drawing {
     void save();
 };
 
+// Writes a file in the background.
+struct Export {
+    std::filesystem::path target;
+    std::atomic<int> written = 0;
+    int total = 1;
+    std::atomic<int> outcome = 0;  // 0 none, 1 writing, 2 saved, 3 failed
+    std::jthread writer;           // last member: joined before the others are destroyed
+
+    bool writing() const { return outcome == 1; }
+    float progress() const { return float(written) / total; }
+    void start(const std::filesystem::path& path, int count, std::function<bool(std::stop_token)> write);
+};
+
 // Step 2: films a sonogram with a virtual phone.
 struct Studio {
     std::filesystem::path source;
@@ -70,12 +84,7 @@ struct Studio {
     Texture preview;
     bool refresh = false;
     std::string message;
-
-    std::filesystem::path target;
-    std::atomic<int> written = 0;
-    int total = 1;
-    std::atomic<int> outcome = 0;  // 0 none, 1 writing, 2 saved, 3 failed
-    std::jthread writer;           // last member: joined before the others are destroyed
+    Export output;
 
     cv::Size frame() const { return size ? cv::Size(1920, 1080) : cv::Size(1280, 720); }
     int fps() const { return rate ? 60 : 30; }
@@ -90,9 +99,6 @@ struct Studio {
     void stretchTo(double wanted);
 
     void update(double elapsed);
-
-    bool writing() const { return outcome == 1; }
-    float progress() const { return float(written) / total; }
 
     void open(const std::filesystem::path& path);
 
@@ -113,7 +119,8 @@ struct App {
     Video video;
     Speaker speaker;
     Settings settings;
-    std::string name;
+    std::filesystem::path source;
+    std::string name, message;
 
     double position = 0;  // in frames
     int direction = 0;    // -1 backward, 0 paused, 1 forward
@@ -132,6 +139,7 @@ struct App {
     cv::Mat frame;
     Analysis analysis;
     Texture image, sonogram;
+    Export output;  // last member: it reads the video
 
     // Also needed before anything that stops the updates, which would hold the last note.
     void pause();
@@ -147,12 +155,16 @@ struct App {
     // Sends a file to the step that takes it.
     void openAny(const std::filesystem::path& path);
 
-    void open(const std::string& path);
+    void open(const std::filesystem::path& path);
 
     // Plays what the virtual phone films, without writing a file.
     void listen();
 
-    void restart(const std::string& title);
+    void restart(const std::filesystem::path& path, const std::string& title);
+    bool busy();  // the export still needs the video
+
+    // Saves what the whole video sounds like, played forward at the current speed.
+    void write();
 
     void seek(double target);
     void step(int frames);

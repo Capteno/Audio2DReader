@@ -24,7 +24,7 @@ void Speaker::start(ma_uint32 rate) {
         std::lock_guard lock(self->mutex);
         for (ma_uint32 i = 0; i < count; ++i) {
             self->fade += (target - self->fade) * 0.005f;
-            samples[i] = std::tanh(samples[i] * self->volume / 35);  // 35: usual level of a sonogram
+            samples[i] = level(samples[i], self->volume);
             if (self->clip && target > 0 && self->clipAt < self->clipEnd) samples[i] += self->clip[self->clipAt++] * self->volume;
             samples[i] *= self->fade;
         }
@@ -40,6 +40,10 @@ void Speaker::play(const float* samples, size_t from, size_t to, ma_uint32 rate)
     clip = samples;
     clipAt = from;
     clipEnd = to;
+}
+
+float Speaker::level(float sample, float volume) {
+    return std::tanh(sample * volume / 35);  // 35: usual level of a sonogram
 }
 
 std::pair<float, float> Speaker::progress() {
@@ -83,6 +87,18 @@ std::vector<float> readSound(const std::filesystem::path& path, ma_uint32& rate)
 std::vector<float> readSound(const std::filesystem::path& path) {
     ma_uint32 rate = kSampleRate;
     return readSound(path, rate);
+}
+
+bool writeSound(const std::filesystem::path& path, const std::vector<float>& sound) {
+    const ma_encoder_config config = ma_encoder_config_init(ma_encoding_format_wav, ma_format_f32, 1, kSampleRate);
+    ma_encoder encoder;
+    if (ma_encoder_init_file_w(path.c_str(), &config, &encoder) != MA_SUCCESS) return false;
+    ma_uint64 written = 0;
+    ma_encoder_write_pcm_frames(&encoder, sound.data(), sound.size(), &written);
+    ma_encoder_uninit(&encoder);
+    std::error_code error;
+    if (written != sound.size()) std::filesystem::remove(path, error);
+    return written == sound.size();
 }
 
 std::filesystem::path freeName(const std::filesystem::path& source, const std::string& suffix, const std::string& extension) {
