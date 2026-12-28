@@ -364,6 +364,8 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     cv::split(small, channels);
     brightest = cv::max(cv::max(channels[0], channels[1]), channels[2]);
 
+    a.timing.end("Shrink the image");
+
     // A white margin closes the outline when the sonogram runs out of the frame.
     const int pad = 80;
     cv::copyMakeBorder(brightest, padded, pad, pad, pad, pad, cv::BORDER_CONSTANT, 255);
@@ -372,7 +374,9 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     // Without a large sonogram in view, Otsu splits the table from the paper: the cap keeps only what is really dark.
     const double otsu = cv::threshold(blurred, threshold, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
     cv::threshold(blurred, threshold, std::min(otsu, 110.0) + s.thresholdOffset, 255, cv::THRESH_BINARY_INV);
+    a.timing.end("Threshold");
     cv::morphologyEx(threshold, closed, cv::MORPH_CLOSE, cv::Mat::ones(3, 3, CV_8U), {-1, -1}, s.closing);
+    a.timing.end("Closing");
     const cv::Rect inside(pad, pad, small.cols, small.rows);
     a.threshold = threshold(inside);
     a.closed = closed(inside);
@@ -384,11 +388,15 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
         [](auto& x, auto& y) { return cv::contourArea(x) < cv::contourArea(y); });
     if (cv::contourArea(a.contour) < 0.02 * small.total()) return a;
 
+    a.timing.end("Contour");
+
     bool cut[4] = {};  // sides out of the frame
     auto quad = straightenQuad(a.contour, small.size(), findQuad(a.contour), cut);
     for (auto& corner : quad) corner *= scale;
     for (auto& point : a.contour) point *= scale;
+    a.timing.end("Sides");
     quad = refineQuad(gray, quad, cut, 6 * scale);
+    a.timing.end("Refine the sides");
     const float width = (quad[1].x + quad[2].x - quad[0].x - quad[3].x) / 2;
     const float height = (quad[2].y + quad[3].y - quad[0].y - quad[1].y) / 2;
     if (width < 8 || height < 8) return a;
@@ -402,12 +410,15 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     cv::minMaxLoc(image, &low, &high);
     if (high - low < 60) return a;  // blank paper
     a.corners = quad;
+    a.timing.end("Flatten");
 
     image.convertTo(image, CV_32F);
     // Taking the loudest point for white changes every level.
     if (s.paperWhite) image = cv::min((image - low).mul(255 / (paperAround(gray, toFlat, columns, float(high)) - low)), 255);
     else image = (image - low) * (255 / (high - low));
+    a.timing.end("White level");
     image = denoise(image, s);
+    a.timing.end("Background and noise");
     // What the frame does not show is silent.
     cv::Mat hidden;
     cv::warpPerspective(cv::Mat::zeros(gray.size(), CV_8U), hidden, toFlat, image.size(), cv::INTER_NEAREST, cv::BORDER_CONSTANT, 255);
@@ -428,6 +439,7 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     a.cursorBottom = line[1];
 
     a.mel = toPower(image.col(cursor), s);
+    a.timing.end("Column");
     return a;
 }
 

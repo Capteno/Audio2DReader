@@ -1,5 +1,7 @@
 #pragma once
 #include <opencv2/core.hpp>
+#include <chrono>
+#include <utility>
 #include <vector>
 
 constexpr int kMelBands = 256;
@@ -20,7 +22,21 @@ struct Settings {
     float maxDb           = 65;
 };
 
+// How long each step takes, in milliseconds.
+struct Timing {
+    using Clock = std::chrono::steady_clock;
+    std::vector<std::pair<const char*, double>> steps;
+    Clock::time_point last = Clock::now();
+
+    void end(const char* step) {
+        const auto now = Clock::now();
+        steps.push_back({step, std::chrono::duration<double, std::milli>(now - last).count()});
+        last = now;
+    }
+};
+
 struct Analysis {
+    Timing timing;
     cv::Mat threshold, closed;         // at most 960 pixels wide or high, unlike the coordinates below, which are the frame's
     std::vector<cv::Point> contour;
     std::vector<cv::Point2f> corners;  // of a strip: top-left, top-right, bottom-right, bottom-left; empty if not found

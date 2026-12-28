@@ -255,19 +255,23 @@ Analysis analyseDisc(const cv::Mat& bgr, const Settings& s) {
     cv::split(small, channels);
     brightest = cv::max(cv::max(channels[0], channels[1]), channels[2]);
     brightest.convertTo(brightest, CV_32F);
+    a.timing.end("Shrink the image");
     cv::Mat light = brightest / paperLight(brightest);
     cv::GaussianBlur(light, light, {}, 1);
 
     const float dark = std::clamp(0.6f + s.thresholdOffset / 255.f, 0.1f, 0.95f);
     a.threshold = light < dark;
     cv::morphologyEx(a.threshold, a.closed, cv::MORPH_CLOSE, cv::Mat::ones(5, 5, CV_8U));
+    a.timing.end("Threshold");
     std::vector<std::vector<cv::Point>> contours;
     cv::findContours(a.closed, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
     if (contours.empty()) return a;
     a.contour = *std::max_element(contours.begin(), contours.end(),
         [](auto& x, auto& y) { return cv::contourArea(x) < cv::contourArea(y); });
+    a.timing.end("Contour");
     cv::Matx33f view;
     const bool found = findDisc(light, dark, a.contour, view);
+    a.timing.end("Rim, hole and notch");
     for (auto& point : a.contour) point *= scale;
     if (!found) return a;
     // Pixel centres are whole numbers in both images.
@@ -280,7 +284,10 @@ Analysis analyseDisc(const cv::Mat& bgr, const Settings& s) {
     // The disc is read in grey levels, so its paper is too: under a coloured lamp, the brightest channel is lighter.
     cv::resize(gray, small, small.size(), 0, 0, cv::INTER_AREA);
     small.convertTo(small, CV_32F);
-    a.sonogram = unroll(gray, paperLight(small), view, s);
+    const cv::Mat paper = paperLight(small);
+    a.timing.end("White level");
+    a.sonogram = unroll(gray, paper, view, s);
+    a.timing.end("Unroll");
 
     const cv::Matx33f back = view.inv();
     const cv::Point2f middle = apply(view, {0, 0});
@@ -294,6 +301,7 @@ Analysis analyseDisc(const cv::Mat& bgr, const Settings& s) {
     cv::Mat column;
     a.sonogram.col(a.cursor).convertTo(column, CV_32F);
     a.mel = toPower(column, s);
+    a.timing.end("Column");
     return a;
 }
 

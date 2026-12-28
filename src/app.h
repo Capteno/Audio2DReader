@@ -147,7 +147,7 @@ struct App {
 
     int view = kOriginal;
     bool showOutline = true, showContour = false, showCursor = true;
-    double analysisMs = 0;
+    std::vector<std::pair<const char*, double>> costs;  // of the steps for an image, averaged over the last ones
 
     // Or reads a camera, on top of the video, which waits.
     Camera camera;

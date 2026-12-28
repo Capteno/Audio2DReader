@@ -362,8 +362,19 @@ void drawPanel(App& app) {
     for (float& value : spectrum) value = 20 * std::log10(value + 1e-3f);
     ImGui::PlotLines("##spectrum", spectrum.data(), int(spectrum.size()), 0, nullptr, -20, 80,
                      ImVec2(-1, ImGui::GetFontSize() * 5));
-    ImGui::TextDisabled("Analysis: %.1f ms   Column: %d / %d", app.analysisMs, app.analysis.cursor,
-                        app.analysis.sonogram.cols);
+    ImGui::TextDisabled("Column: %d / %d", app.analysis.cursor, app.analysis.sonogram.cols);
+
+    section("Time per image");
+    double total = 0;
+    for (const auto& [step, ms] : app.costs) total += ms;
+    for (const auto& [step, ms] : app.costs) {
+        char text[16];
+        std::snprintf(text, sizeof text, "%.1f ms", ms);
+        ImGui::ProgressBar(float(ms / total), ImVec2(ImGui::GetFontSize() * 9, 0), text);
+        ImGui::SameLine();
+        ImGui::TextUnformatted(step);
+    }
+    ImGui::Text("Total: %.1f ms", total);
 }
 
 // Changes the view at the current time, which becomes a key.

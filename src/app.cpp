@@ -356,7 +356,6 @@ void App::updateLive() {
 cv::Mat App::look(const cv::Mat& next, float* travel) {
     frame = next;
     refresh = false;
-    const auto start = std::chrono::steady_clock::now();
     Analysis now = analyse(frame, settings);
     if (live && !now.rim.empty()) {
         const double when = glfwGetTime();
@@ -369,10 +368,16 @@ cv::Mat App::look(const cv::Mat& next, float* travel) {
         }
     }
     const cv::Mat columns = columnsBetween(analysis, now, settings, travel);
+    now.timing.end("Columns in between");
     analysis = std::move(now);
-    analysisMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     image.upload(view == kThreshold ? analysis.threshold : view == kClosed ? analysis.closed : frame);
     if (!analysis.sonogram.empty()) sonogram.upload(analysis.sonogram);
+    analysis.timing.end("Display");
+
+    const auto& steps = analysis.timing.steps;
+    const bool same = std::equal(steps.begin(), steps.end(), costs.begin(), costs.end(), [](auto& a, auto& b) { return a.first == b.first; });
+    if (!same) costs = steps;
+    for (size_t i = 0; i < steps.size(); ++i) costs[i].second += 0.1 * (steps[i].second - costs[i].second);
     return columns;
 }
 
