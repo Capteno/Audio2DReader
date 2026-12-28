@@ -47,7 +47,7 @@ Exports are saved next to the source and never overwrite a file.
 
 - The sonogram must be black, on white paper. A coloured or wooden table around the paper is fine, a black one is not.
 - It must be roughly upright: turned by more than 45°, it is read along the wrong axis.
-- Framing the sonogram well is up to you. Most imperfect views are corrected, but not all. This is on purpose: the reader plays what it sees rather than refusing it, so it works in more situations, and its mistakes can be fun to play with.
+- Bad framing is not always corrected. That is on purpose: play with it.
 - Film with the normal lens. A wide angle (0.5x) bends the perspective that the detection expects.
 - Expected format: mel sonogram, 22 050 Hz, 1024-point FFT, hop of 256, low frequencies on top.
 - Every frame is kept in memory, so it suits videos of a few minutes at most.
