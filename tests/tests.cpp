@@ -146,7 +146,7 @@ int main() {
 
     // The hand moves the view by a few pixels, never the same way twice. Blur keeps a line at its band.
     const CameraKey still{0, 0.5f, 0.5f, 0.6f};
-    double furthest = 0;
+    float furthest = 0;
     for (double t = 0; t < 4; t += 0.05) {
         const CameraKey moved = shaken(still, t, strokes.size(), 1);
         furthest = std::max(furthest, std::abs(moved.y - still.y) * still.zoom);
