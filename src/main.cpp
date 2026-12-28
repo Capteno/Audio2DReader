@@ -447,7 +447,6 @@ void drawPanel(App& app) {
         app.refresh = true;
     }
     ImGui::PopItemWidth();
-    ImGui::TextDisabled("Double-click a slider to type a value");
 
     ImGui::SeparatorText("Spectrum at the cursor");
     auto spectrum = app.speaker.synth.magnitude();
@@ -625,8 +624,6 @@ void drawStudioPanel(App& app) {
         editKey(studio, view);
     }
     ImGui::PopItemWidth();
-    ImGui::TextDisabled("Double-click a slider to type a value");
-    ImGui::TextDisabled("Drag the image to move, scroll to zoom");
 
     ImGui::SeparatorText("Export");
     const int outcome = studio.outcome;
