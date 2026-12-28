@@ -117,11 +117,15 @@ struct Speaker {
     ma_device device{};
     bool ready = false;
 
-    Speaker() {
+    Speaker() { start(kSampleRate); }
+    ~Speaker() { ma_device_uninit(&device); }
+
+    void start(ma_uint32 rate) {
+        ma_device_uninit(&device);
         ma_device_config config = ma_device_config_init(ma_device_type_playback);
         config.playback.format = ma_format_f32;
         config.playback.channels = 1;
-        config.sampleRate = kSampleRate;
+        config.sampleRate = rate;
         config.pUserData = this;
         config.dataCallback = [](ma_device* device, void* out, const void*, ma_uint32 count) {
             auto* self = static_cast<Speaker*>(device->pUserData);
@@ -138,17 +142,18 @@ struct Speaker {
         };
         ready = ma_device_init(nullptr, &config, &device) == MA_SUCCESS && ma_device_start(&device) == MA_SUCCESS;
     }
-    ~Speaker() { ma_device_uninit(&device); }
 
-    void play(const float* samples, size_t from, size_t to) {
+    // The device runs at the rate of the clip, so that every clip takes the same path. The synthesis needs kSampleRate.
+    void play(const float* samples, size_t from, size_t to, ma_uint32 rate) {
+        if (rate != device.sampleRate) start(rate);
         std::lock_guard lock(mutex);
         clip = samples;
         clipAt = from;
         clipEnd = to;
     }
-    std::pair<size_t, size_t> progress() {
+    std::pair<float, float> progress() {  // where the clip is and where it ends, in seconds
         std::lock_guard lock(mutex);
-        return {clipAt, clipEnd};
+        return {float(clipAt) / device.sampleRate, float(clipEnd) / device.sampleRate};
     }
 };
 
@@ -166,10 +171,12 @@ std::filesystem::path pickFile(const wchar_t* filter) {
     return path;
 }
 
-std::vector<float> readSound(const std::filesystem::path& path) {
-    const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 1, kSampleRate);
+// In mono. A rate of 0 keeps the rate of the file, and receives it.
+std::vector<float> readSound(const std::filesystem::path& path, ma_uint32& rate) {
+    const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 1, rate);
     ma_decoder decoder;
     if (ma_decoder_init_file_w(path.c_str(), &config, &decoder) != MA_SUCCESS) return {};
+    rate = decoder.outputSampleRate;
     std::vector<float> sound;
     ma_uint64 count = 0;
     do {
@@ -180,6 +187,10 @@ std::vector<float> readSound(const std::filesystem::path& path) {
     } while (count);
     ma_decoder_uninit(&decoder);
     return sound;
+}
+std::vector<float> readSound(const std::filesystem::path& path) {
+    ma_uint32 rate = kSampleRate;
+    return readSound(path, rate);
 }
 
 // Next to the source, without overwriting: name_video.mp4, then name_video2.mp4...
@@ -200,7 +211,10 @@ enum Tab { kDraw, kFilm, kListen };
 // Step 1: draws a sound as a sonogram.
 struct Drawing {
     std::filesystem::path source;
-    std::vector<float> sound;
+    std::vector<float> sound;     // what the sonogram is made of
+    std::vector<float> original;  // only to listen, at the rate of the file
+    ma_uint32 originalRate = 0;
+    bool playOriginal = false;
     float from = 0, to = 0;  // part to draw, in seconds
     float anchor = 0;        // where the mouse was pressed
     bool dragged = false;
@@ -223,6 +237,8 @@ struct Drawing {
         }
         source = path;
         sound = std::move(loaded);
+        originalRate = 0;
+        original = readSound(path, originalRate);
         from = 0;
         to = duration();
         draw();
@@ -412,16 +428,19 @@ struct App {
         sounding = false;
         speaker.synth.setTarget({}, 0.05);
         drawing.playing = false;
-        speaker.play(nullptr, 0, 0);
+        speaker.play(nullptr, 0, 0, kSampleRate);
     }
 
     void playSound(float from, float to) {
         drawing.playing = true;
         drawing.playhead = from;
-        speaker.play(drawing.sound.data(), drawing.sample(from), drawing.sample(to));
+        const auto& sound = drawing.playOriginal ? drawing.original : drawing.sound;
+        const ma_uint32 rate = drawing.playOriginal ? drawing.originalRate : kSampleRate;
+        const auto at = [&](float time) { return std::min(sound.size(), size_t(double(time) * rate + 0.5)); };
+        speaker.play(sound.data(), at(from), at(to), rate);
     }
     void seekSound(float time) {
-        const float end = float(speaker.progress().second) / kSampleRate;
+        const float end = speaker.progress().second;
         if (drawing.playing) playSound(time, time < end ? end : drawing.duration());
         else drawing.playhead = time;
     }
@@ -432,7 +451,7 @@ struct App {
     void updateDrawing() {
         if (drawing.playing) {
             const auto [at, end] = speaker.progress();
-            drawing.playhead = float(at) / kSampleRate;
+            drawing.playhead = at;
             drawing.playing = at < end;
         }
         if (drawing.refresh && !ImGui::IsAnyMouseDown()) drawing.draw();
@@ -708,6 +727,16 @@ void drawDrawingPanel(App& app) {
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
     section("Playback");
     drawVolume(app.speaker);
+    int original = d.playOriginal;
+    bool changed = ImGui::RadioButton((std::to_string(kSampleRate) + " Hz").c_str(), &original, 0);
+    ImGui::SetItemTooltip("What the sonogram keeps");
+    ImGui::SameLine();
+    changed |= ImGui::RadioButton((std::to_string(d.originalRate) + " Hz##original").c_str(), &original, 1);
+    ImGui::SetItemTooltip("The rate of the file, only to compare: the sonogram does not change");
+    if (changed) {
+        d.playOriginal = original;
+        app.seekSound(d.playhead);
+    }
     section("Part to draw");
     d.refresh |= ImGui::SliderFloat("Start", &d.from, 0, d.to - d.shortest(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
     d.refresh |= ImGui::SliderFloat("End", &d.to, d.from + d.shortest(), d.duration(), "%.2f s", ImGuiSliderFlags_AlwaysClamp);
