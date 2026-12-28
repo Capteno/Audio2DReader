@@ -254,6 +254,31 @@ int main() {
     while (!video.finished()) std::this_thread::yield();
     check(video.loaded() == 16 && std::abs(analyse(video.frame(15), {}).cursor - last.cursor) <= 1, "a video reads the same without a file");
 
+    // A camera faster than its reader: the old images are dropped, and a broken one stops by itself.
+    Camera camera;
+    std::atomic<int> sent = 0;
+    camera.start([&](cv::Mat& image) {
+        if (sent == 20) throw std::runtime_error("unplugged");
+        image = cv::Mat(720, 1280, CV_8UC3, cv::Scalar::all(++sent));
+        return true;
+    });
+    while (camera.running()) std::this_thread::yield();
+    cv::Mat newest;
+    Camera::Clock::time_point when;
+    check(camera.take(newest, when) && newest.at<cv::Vec3b>(0, 0)[0] == 20 && newest.cols == 960, "only the latest image is read");
+    check(!camera.take(newest, when), "and only once");
+    for (const auto& name : Camera::names()) std::printf("camera: %s\n", name.c_str());
+
+    Motion hand, slow;
+    for (int i = 0; i < 300; ++i) hand.add(1.5f * float(std::sin(i * 0.9)), i / 30.0);
+    check(hand.until == 0, "the tremor of a still hand is silent");
+    bool steady = true;
+    for (int i = 0; i < 300; ++i) {
+        slow.add(0.45f, i / 30.0);  // 6 times slower than the sound
+        steady &= i < 10 || i / 30.0 < slow.until;
+    }
+    check(steady && slow.until < 300 / 30.0 + 0.4, "a slow scan is heard without a break, then stops");
+
     // An export goes on while the other tabs are used, and filming something else waits for its end.
     glfwInit();
     {

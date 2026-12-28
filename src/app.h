@@ -110,6 +110,14 @@ struct Studio {
     void write();
 };
 
+// A phone held still would hold its note for ever. Tells a real motion from the tremor of a hand.
+struct Motion {
+    float position = 0, anchor = 0;  // in columns
+    double until = 0;                // when the sound stops
+
+    void add(float travel, double now);
+};
+
 struct App {
     int tab = kDraw;
     Drawing drawing;
@@ -136,6 +144,15 @@ struct App {
     bool showOutline = true, showContour = false, showCursor = true;
     double analysisMs = 0;
 
+    // Or reads a camera, on top of the video, which waits.
+    Camera camera;
+    bool live = false;
+    std::string cameraName;
+    Motion motion;
+    Camera::Clock::time_point taken;
+    double interval = 1 / 30.0;  // between two images, in seconds
+    double delayMs = 0;          // from the arrival of an image to its sound
+
     cv::Mat frame;
     Analysis analysis;
     Texture image, sonogram;
@@ -159,6 +176,12 @@ struct App {
 
     // Plays what the virtual phone films, without writing a file.
     void listen();
+
+    void watch(const std::string& title);  // what `camera` reads
+    void closeCamera();
+    void updateLive();
+    // Shows and analyses an image. Returns the columns crossed since the last one.
+    cv::Mat look(const cv::Mat& next, float* travel = nullptr);
 
     void restart(const std::filesystem::path& path, const std::string& title);
     bool busy();  // the export still needs the video

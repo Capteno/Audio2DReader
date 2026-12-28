@@ -194,6 +194,13 @@ void drawVolume(Speaker& speaker) {
 }
 
 void drawTransport(App& app) {
+    if (app.live) {
+        char right[64];
+        std::snprintf(right, sizeof right, "%.0f images/s, sound after %.0f ms", 1 / app.interval, app.delayMs);
+        const int pressed = drawRow("Live", {{"Pause", "Pause (Space)", app.direction == 0}, {"Listen", "Listen (Space)", app.direction > 0}}, right);
+        if (pressed >= 0) app.direction = pressed;
+        return;
+    }
     const int last = std::max(0, app.video.total() - 1);
     int index = std::max(0, app.shown);
     ImGui::SetNextItemWidth(-1);
@@ -256,16 +263,37 @@ void drawDrawingPanel(App& app) {
     ImGui::PopItemWidth();
 }
 
+void drawCameraChoice(App& app) {
+    static std::vector<std::string> cameras;
+    if (app.live) {
+        if (ImGui::Button("Close the camera", ImVec2(-1, 0))) app.closeCamera();
+        return;
+    }
+    if (ImGui::Button("Use a camera...", ImVec2(-1, 0))) {
+        cameras = Camera::names();
+        ImGui::OpenPopup("cameras");
+    }
+    if (!ImGui::BeginPopup("cameras")) return;
+    if (cameras.empty()) ImGui::TextUnformatted("No camera found. Plug one in, or start the webcam app of your phone");
+    for (int i = 0; i < int(cameras.size()); ++i)
+        if (ImGui::Selectable((cameras[i] + "##" + std::to_string(i)).c_str())) {
+            app.watch(cameras[i]);
+            app.camera.open(i);
+        }
+    ImGui::EndPopup();
+}
+
 void drawPanel(App& app) {
     ImGui::BeginDisabled(app.output.writing());
-    const auto path = drawSource(app, "Open a video...", L"Videos\0*.mp4;*.mov;*.avi;*.mkv;*.wmv;*.m4v\0All files\0*.*\0", app.name);
+    const auto path = drawSource(app, "Open a video...", L"Videos\0*.mp4;*.mov;*.avi;*.mkv;*.wmv;*.m4v\0All files\0*.*\0", app.live ? app.cameraName : app.name);
     ImGui::EndDisabled();
     if (!path.empty()) app.open(path);
-    if (app.name.empty()) return;
+    drawCameraChoice(app);
+    if (app.name.empty() && !app.live) return;
 
     ImGui::PushItemWidth(-ImGui::GetFontSize() * 7);
     section("Playback");
-    ImGui::SliderFloat("Speed", &app.speed, 0.1f, 2, "x %.2f", ImGuiSliderFlags_AlwaysClamp);
+    if (!app.live) ImGui::SliderFloat("Speed", &app.speed, 0.1f, 2, "x %.2f", ImGuiSliderFlags_AlwaysClamp);
     drawVolume(app.speaker);
 
     section("View");
@@ -495,7 +523,7 @@ void drawExport(App& app) {
     const bool film = app.tab == kFilm;
     Export& output = film ? app.studio.output : app.output;
     const int outcome = output.outcome;
-    ImGui::BeginDisabled(film ? app.studio.sonogram.empty() : !app.video.finished() || !app.video.loaded());
+    ImGui::BeginDisabled(film ? app.studio.sonogram.empty() : app.live || !app.video.finished() || !app.video.loaded());
     if (outcome == 1) {
         ImGui::ProgressBar(output.progress(), ImVec2(-ImGui::GetFontSize() * 5, 0));
         ImGui::SameLine();
@@ -572,6 +600,7 @@ void drawWindow(App& app) {
     if (empty)
         drawHint(area, app.tab == kDraw ? "Open a sound to draw its sonogram"
                        : app.tab == kFilm ? "Open a sonogram or a sound to film it"
+                       : app.live ? "Starting the camera..."
                        : app.name.empty() ? "Open the video of a sonogram to hear it"
                        : app.video.finished() ? "This video cannot be read" : "Loading...");
     else if (app.tab == kDraw) drawSheet(app.drawing, area);

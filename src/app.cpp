@@ -211,6 +211,7 @@ void App::updateDrawing() {
 void App::show(int next) {
     if (next == tab) return;
     pause();
+    closeCamera();
     studio.playing = false;
     tab = next;
 }
@@ -276,8 +277,75 @@ void App::write() {
     });
 }
 
+void Motion::add(float travel, double now) {
+    position += travel;
+    if (std::abs(position - anchor) < 4) return;
+    anchor = position;
+    until = now + 0.4;
+}
+
+void App::watch(const std::string& title) {
+    pause();
+    live = true;
+    cameraName = title;
+    message.clear();
+    if (!output.writing()) output.outcome = 0;
+    motion = {};
+    direction = 1;
+    frame = {};
+    analysis = {};
+}
+
+void App::closeCamera() {
+    if (!live) return;
+    pause();
+    camera.stop();
+    live = false;
+    shown = -1;  // back to the video
+    frame = {};
+    analysis = {};
+}
+
+void App::updateLive() {
+    cv::Mat next, columns;
+    const auto before = taken;
+    const bool changed = camera.take(next, taken);
+    const double now = glfwGetTime();
+    if (changed) {
+        interval += 0.2 * (std::clamp(std::chrono::duration<double>(taken - before).count(), 0.01, 0.1) - interval);
+        float travel = 0;
+        columns = look(next, &travel);
+        motion.add(travel, now);
+    } else if (!camera.running()) {
+        closeCamera();
+        message = "This camera gives no image. Another program may be using it";
+        return;
+    }
+    const bool sound = direction && now < motion.until;
+    if (sound && changed) {
+        speaker.synth.setTarget(columns, interval);
+        delayMs = std::chrono::duration<double, std::milli>(Camera::Clock::now() - taken).count();
+    }
+    if (!sound && sounding) speaker.synth.setTarget({}, 0.05);
+    sounding = sound;
+}
+
+cv::Mat App::look(const cv::Mat& next, float* travel) {
+    frame = next;
+    refresh = false;
+    const auto start = std::chrono::steady_clock::now();
+    Analysis now = analyse(frame, settings);
+    const cv::Mat columns = columnsBetween(analysis, now, settings, travel);
+    analysis = std::move(now);
+    analysisMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    image.upload(view == kThreshold ? analysis.threshold : view == kClosed ? analysis.closed : frame);
+    if (!analysis.sonogram.empty()) sonogram.upload(analysis.sonogram);
+    return columns;
+}
+
 void App::restart(const std::filesystem::path& path, const std::string& title) {
     pause();
+    closeCamera();
     source = path;
     name = title;
     output.outcome = 0;
@@ -290,16 +358,22 @@ void App::restart(const std::filesystem::path& path, const std::string& title) {
 }
 
 void App::seek(double target) {
+    if (live) return;
     position = std::clamp(target, 0.0, std::max(0.0, video.loaded() - 1.0));
     soundUntil = glfwGetTime() + 0.1;
 }
 
 void App::step(int frames) {
+    if (live) return;
     direction = 0;
     seek(std::floor(position) + frames);
 }
 
 void App::play(int newDirection) {
+    if (live) {
+        if (newDirection > 0) direction = !direction;
+        return;
+    }
     const int last = video.loaded() - 1;
     if (newDirection > 0 && video.finished() && position >= last) position = 0;
     if (newDirection < 0 && position <= 0) position = last;
@@ -307,6 +381,7 @@ void App::play(int newDirection) {
 }
 
 void App::update(double elapsed) {
+    if (live) return updateLive();
     const int loaded = video.loaded();
     if (!loaded) return;
     // Runs dry when frames come slower than they play: silent until one second is ready.
@@ -321,16 +396,8 @@ void App::update(double elapsed) {
     const int steps = std::clamp(std::abs(index - shown), 1, 4);  // fast playback skips frames
     cv::Mat columns = analysis.mel;
     if (changed) {
-        if (moved) frame = video.frame(index);
+        columns = look(moved ? video.frame(index) : frame);
         shown = index;
-        refresh = false;
-        const auto start = std::chrono::steady_clock::now();
-        Analysis now = analyse(frame, settings);
-        columns = moved ? columnsBetween(analysis, now, settings) : now.mel;
-        analysis = std::move(now);
-        analysisMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        image.upload(view == kThreshold ? analysis.threshold : view == kClosed ? analysis.closed : frame);
-        if (!analysis.sonogram.empty()) sonogram.upload(analysis.sonogram);
     }
 
     const bool sound = (direction != 0 && !waiting) || glfwGetTime() < soundUntil;

@@ -430,9 +430,10 @@ Analysis analyse(const cv::Mat& bgr, const Settings& s) {
     return a;
 }
 
-cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& s) {
+cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& s, float* found) {
     float travel;
     if (from.sonogram.empty() || to.sonogram.empty() || !findTravel(from, to, travel)) return to.mel;
+    if (found) *found = travel;
     const int count = std::max(16, int(std::ceil(std::abs(travel))));  // more than the synthesis reads, and no column is skipped
     const auto read = [&](const Analysis& a, float first, float step, int size) {
         cv::Mat levels;

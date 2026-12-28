@@ -2,6 +2,7 @@
 #include <opencv2/core.hpp>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -31,4 +32,26 @@ private:
     std::atomic<double> fps_ = 30;
     std::atomic<bool> finished_ = true;
     std::jthread loader_;  // last member: joined before the others are destroyed
+};
+
+// Reads a camera in the background. Only its latest image is kept, so the delay never grows.
+class Camera {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    static std::vector<std::string> names();  // in the order `open` expects
+
+    void open(int index);
+    void start(std::function<bool(cv::Mat&)> read);  // from any source; false when it has no image yet
+    void stop() { reader_ = {}; }
+
+    bool take(cv::Mat& image, Clock::time_point& when);  // false if there is no new image
+    bool running() const { return running_; }
+
+private:
+    std::mutex mutex_;
+    cv::Mat latest_;
+    Clock::time_point when_;
+    std::atomic<bool> running_ = false;
+    std::jthread reader_;  // last member: joined before the others are destroyed
 };

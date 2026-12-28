@@ -28,5 +28,5 @@ struct Analysis {
 Analysis analyse(const cv::Mat& bgr, const Settings& settings);
 
 // The columns the cursor crosses from one frame to the next, evenly spaced in time, as power per mel band.
-// Only the column of `to` if the motion between them is not found.
-cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& settings);
+// Only the column of `to` if the motion between them is not found. Otherwise `travel` receives it, in columns.
+cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& settings, float* travel = nullptr);
