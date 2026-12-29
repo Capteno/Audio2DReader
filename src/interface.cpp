@@ -346,15 +346,22 @@ void drawPanel(App& app) {
         app.refresh = !app.frame.empty();
     }
     section("View");
-    app.refresh |= ImGui::Combo("Image", &app.view, "Original\0Threshold\0Closed\0");
     ImGui::Checkbox("Outline", &app.showOutline);
     ImGui::SameLine();
     ImGui::Checkbox("Contour", &app.showContour);
     ImGui::SameLine();
     ImGui::Checkbox("Cursor", &app.showCursor);
 
+    // Reading needs none of what follows.
+    ImGui::Dummy({0, ImGui::GetStyle().ItemSpacing.y});
+    ImGui::PushFont(titleFont, 0);
+    const bool advanced = ImGui::CollapsingHeader("Advanced");
+    ImGui::PopFont();
+    if (!advanced) return ImGui::PopItemWidth();
+
     Settings& s = app.settings;
     section("Detection");
+    app.refresh |= ImGui::Combo("Image", &app.view, "Original\0Threshold\0Closed\0");
     app.refresh |= ImGui::SliderInt("Threshold", &s.thresholdOffset, -100, 100, "%+d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::BeginDisabled(s.shape == Shape::Disc);
     app.refresh |= ImGui::SliderInt("Closing", &s.closing, 1, 80, "%d", ImGuiSliderFlags_AlwaysClamp);
