@@ -8,7 +8,7 @@ This is a C++ rewrite of a Python prototype made during an internship on reading
 
 ## How it works
 
-1. **Find the sonogram.** Threshold, morphological closing, then the largest contour. Each side is the line that most of its points agree on, so a notch or a spur is ignored, then it is moved to the edge of the print with sub-pixel accuracy. A side cut by the frame follows the perspective of the other sides, checked against the strokes of the sonogram, which must stand upright.
+1. **Find the sonogram.** Threshold, morphological closing, then the largest contour, extended to all that touches it and is darker than the paper: loud notes are light grey. Each side is the line that most of its points agree on, so a notch or a spur is ignored, then it is moved to the edge of the print with sub-pixel accuracy. A side cut by the frame follows the perspective of the other sides, checked against the strokes of the sonogram, which must stand upright.
 2. **Flatten it.** A homography turns it into an image of 256 mel bands, low frequencies on top. The paper around it tells what white is (or its loudest point, if you choose so in Listen), and the local black level is subtracted to remove glare and washed-out ink.
 3. **Read a column.** The column under the centre of the frame goes from grey levels to decibels, then from mel bands to STFT bins. Between two frames, the columns the cursor crossed are read too.
 4. **Rebuild the phase.** A sonogram only holds magnitudes. The phase is recovered in real time with [RT-PGHI](https://ltfat.org/notes/ltfatnote043.pdf), then an inverse STFT gives the sound.

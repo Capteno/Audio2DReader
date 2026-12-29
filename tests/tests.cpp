@@ -66,6 +66,20 @@ int main() {
     noSonogram(cv::Rect(0, 100, 300, 300)) = cv::Scalar::all(230);
     check(analyse(noSonogram, {}).mel.empty(), "no sound on a table with blank paper");
 
+    // Loud low notes are light grey: all along the top, then here and there with a shadow across the sheet.
+    for (const bool shadow : {false, true}) {
+        cv::Mat loud = paper({{100, 120}, {860, 120}, {860, 420}, {100, 420}}, band);
+        for (int x = 100; x < 860; x += 40) cv::rectangle(loud, {x, 120, shadow ? 25 : 40, 45}, cv::Scalar::all(170), cv::FILLED);
+        if (shadow) {
+            cv::Mat light(loud.size(), CV_8UC3, cv::Scalar::all(255));
+            cv::fillConvexPoly(light, std::vector<cv::Point>{{200, 0}, {600, 0}, {400, 540}, {0, 540}}, cv::Scalar::all(180));
+            cv::GaussianBlur(light, light, {}, 5);
+            cv::multiply(loud, light, loud, 1 / 255.0);
+        }
+        const Analysis bass = analyse(loud, {});
+        check(bass.corners.size() == 4 && std::abs(bass.corners[0].y - 120) < 2 && std::abs(bass.corners[1].y - 120) < 2, "loud low notes are not paper");
+    }
+
     // The frame cuts a tilted sonogram on both sides, and white strokes open a notch in its top right corner.
     const cv::Point2f row(std::cos(0.07f), std::sin(0.07f)), column(-row.y, row.x), middle(480, 270);
     const auto place = [&](float x, float y) { return middle + row * x + column * y; };
