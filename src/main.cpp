@@ -14,7 +14,7 @@
 int wmain(int argc, wchar_t** argv) {  // wide, to take any file name
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    GLFWwindow* window = glfwCreateWindow(1280, 800, "Audio2DReader", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1280, 800, "Sillon", nullptr, nullptr);
     if (!window) return 1;
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(glfwGetWin32Window(window), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);

@@ -267,7 +267,7 @@ std::filesystem::path drawSource(App& app, const char* button, const wchar_t* fi
         app.pause();
         path = pickFile(filter);
     }
-    ImGui::TextWrapped("%s", name.empty() ? "or drop a file on the window" : name.c_str());
+    if (!name.empty()) ImGui::TextWrapped("%s", name.c_str());
     return path;
 }
 
@@ -570,42 +570,45 @@ void drawStudioPanel(App& app) {
     ImGui::PopItemWidth();
 }
 
-// The bottom of a panel: what happened, go to the next step, export. Each has its own row, the same in every tab.
-void drawExport(App& app) {
-    const ImVec2 wide(-1, 0);
+// What the last action of the tab gave.
+std::string outcomeText(const App& app) {
+    if (app.tab == kDraw) return app.studio.output.writing() ? "A video is being exported" : app.drawing.message;
+    const Export& output = app.tab == kFilm ? app.studio.output : app.output;
+    return output.outcome == 2 ? "Saved " + utf8(output.target.filename())
+           : output.outcome == 3 ? "The file could not be written" : app.tab == kFilm ? app.studio.message : app.message;
+}
+
+// One row, the same in every tab: export, then go to the next step.
+void drawActions(App& app) {
     const bool draw = app.tab == kDraw, film = app.tab == kFilm;
     Export& output = film ? app.studio.output : app.output;
-    const int outcome = draw ? 0 : output.outcome.load();
-    const std::string& message = draw ? app.drawing.message : film ? app.studio.message : app.message;
-    ImGui::BeginChild("message", ImVec2(0, -2 * ImGui::GetFrameHeightWithSpacing()));
-    ImGui::TextWrapped("%s", (draw && app.studio.output.writing() ? "A video is being exported"
-                              : outcome == 2 ? "Saved " + utf8(output.target.filename())
-                              : outcome == 3 ? "The file could not be written" : message).c_str());
-    ImGui::EndChild();
-
+    const float full = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
+    const float width = draw || film ? (full - gap) / 2 : full;  // nothing comes after Listen
     ImGui::BeginDisabled(draw ? app.drawing.image.empty() : film ? app.studio.sonogram.empty()
                          : app.live || !app.video.finished() || !app.video.loaded());
+    if (!draw && output.writing()) {
+        const float cancel = ImGui::GetFontSize() * 4;
+        ImGui::ProgressBar(output.progress(), ImVec2(width - cancel - gap, 0));
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(cancel, 0))) output.writer.request_stop();
+    } else if (ImGui::Button(draw ? "Export the image" : film ? "Export the video" : "Export the sound", ImVec2(width, 0))) {
+        draw ? app.drawing.save() : film ? app.studio.write() : app.write();
+    }
+    if (!draw && !film) ImGui::SetItemTooltip("The whole video, forward, at the speed above");
     if (draw) {
+        ImGui::SameLine();
         ImGui::BeginDisabled(app.studio.output.writing());
-        if (accentButton("Film it  >", wide)) {
+        if (accentButton("Film it  >", ImVec2(width, 0))) {
             app.studio.film(app.drawing.source, app.drawing.bare, true);
             if (app.studio.message.empty()) app.show(kFilm);
             else app.drawing.message = app.studio.message;
         }
         ImGui::EndDisabled();
-    } else if (film) {
-        if (accentButton("Listen to it  >", wide)) app.listen();
-    } else {
-        ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight()));  // the last step
     }
-    if (outcome == 1) {
-        ImGui::ProgressBar(output.progress(), ImVec2(-ImGui::GetFontSize() * 5, 0));
+    if (film) {
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", wide)) output.writer.request_stop();
-    } else if (ImGui::Button(draw ? "Export the image" : film ? "Export the video" : "Export the sound", wide)) {
-        draw ? app.drawing.save() : film ? app.studio.write() : app.write();
+        if (accentButton("Listen to it  >", ImVec2(width, 0))) app.listen();
     }
-    if (!draw && !film) ImGui::SetItemTooltip("The whole video, forward, at the speed above");
     ImGui::EndDisabled();
 }
 
@@ -668,10 +671,10 @@ void drawWindow(App& app) {
     ImGui::BeginChild("view", ImVec2(0, empty ? 0 : -controls - strip), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
     const ImVec2 area = ImGui::GetContentRegionAvail();
     if (empty)
-        drawHint(area, app.tab == kDraw ? "Open a sound to draw its sonogram"
-                       : app.tab == kFilm ? "Open a sonogram or a sound to film it"
+        drawHint(area, app.tab == kDraw ? "Open or drop a sound to draw its sonogram"
+                       : app.tab == kFilm ? "Open or drop a sonogram or a sound to film it"
                        : app.live ? "Starting the camera..."
-                       : app.name.empty() ? "Open the video of a sonogram to hear it"
+                       : app.name.empty() ? "Open or drop the video of a sonogram to hear it"
                        : app.video.finished() ? "This video cannot be read" : "Loading...");
     else if (app.tab == kDraw) drawSheet(app.drawing, area);
     else if (app.tab == kFilm) drawPreview(app.studio, area);
@@ -687,17 +690,26 @@ void drawWindow(App& app) {
     if (!empty && app.tab == kListen) drawTransport(app);
     ImGui::EndChild();
 
-    // Right: the file, the settings, then the export, at the same place in every tab.
+    // Right: a block for the file and the settings, one for the actions. A message makes the second one taller, its buttons stay.
     ImGui::SameLine();
+    ImGui::BeginChild("panel");
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const std::string text = outcomeText(app);
+    const float inner = ImGui::GetContentRegionAvail().x - 2 * style.WindowPadding.x;
+    const float message = text.empty() ? 0 : ImGui::CalcTextSize(text.c_str(), nullptr, false, inner).y + style.ItemSpacing.y;
+    const float actions = ImGui::GetFrameHeight() + 2 * style.WindowPadding.y + message;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_PopupBg));
-    ImGui::BeginChild("panel", {}, ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::BeginChild("settings", ImVec2(0, -4 * ImGui::GetFrameHeightWithSpacing()));
+    ImGui::BeginChild("settings", ImVec2(0, -actions - gap), ImGuiChildFlags_AlwaysUseWindowPadding);
     if (app.tab == kDraw) drawDrawingPanel(app);
     if (app.tab == kFilm) drawStudioPanel(app);
     if (app.tab == kListen) drawPanel(app);
     ImGui::EndChild();
-    drawExport(app);
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - actions);
+    ImGui::BeginChild("actions", {}, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+    if (!text.empty()) ImGui::TextWrapped("%s", text.c_str());
+    drawActions(app);
     ImGui::EndChild();
     ImGui::PopStyleColor();
+    ImGui::EndChild();
     ImGui::End();
 }

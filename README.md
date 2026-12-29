@@ -1,4 +1,4 @@
-# Audio2DReader
+# Sillon
 
 Plays a printed sonogram from a video. Film a sonogram by moving a phone over it, open the video, and the sound under the cursor is rebuilt as the video plays, forward or backward.
 
@@ -33,7 +33,7 @@ Needs Windows, Visual Studio 2022 or later, CMake 3.24+ and [OpenCV 4](https://o
 cmake -S . -B build
 cmake --build build --config Release
 ctest --test-dir build -C Release
-build\Release\Audio2DReader.exe samples\phone\naps.mov
+build\Release\Sillon.exe samples\phone\naps.mov
 ```
 
 ## Three steps

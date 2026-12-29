@@ -110,7 +110,7 @@ bool writeVideo(const std::filesystem::path& path, const cv::Mat& sonogram, cons
     // The short name of a folder has only plain letters.
     if (wchar_t plain[MAX_PATH]; const DWORD length = GetShortPathNameW(folder.c_str(), plain, MAX_PATH))
         if (length < MAX_PATH) folder = plain;
-    const fs::path draft = folder / ("Audio2DReader" + std::to_string(stamp) + ".mp4");
+    const fs::path draft = folder / ("Sillon" + std::to_string(stamp) + ".mp4");
     bool ok = false;
     try {
         cv::VideoWriter writer;

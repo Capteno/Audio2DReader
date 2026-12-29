@@ -333,7 +333,7 @@ int main() {
     check(cv::norm(patch(0, 10, 1, dark), patch(0, 10, 1, dark)) == 0 && cv::norm(patch(0, 10, 1, dark), patch(0.1, 10, 1, dark)) > 0,
           "the grain changes with time only");
 
-    const auto file = std::filesystem::temp_directory_path() / std::filesystem::path(u8"audio2dreader_\u00e9t\u00e9.mp4");
+    const auto file = std::filesystem::temp_directory_path() / std::filesystem::path(u8"sillon_\u00e9t\u00e9.mp4");
     std::filesystem::remove(file);
     std::atomic<int> written;
     check(writeVideo(file, strokes, {{0, 0.2f}, {0.5, 0.8f}}, {}, hd, 30, written), "a video is written");

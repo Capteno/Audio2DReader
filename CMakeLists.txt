@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Audio2DReader LANGUAGES C CXX)
+project(Sillon LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,8 +42,8 @@ target_include_directories(ui PUBLIC
     ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${miniaudio_SOURCE_DIR})
 target_link_libraries(ui PUBLIC core glfw OpenGL::GL)
 
-add_executable(Audio2DReader WIN32 src/main.cpp src/icon.rc)
-target_link_libraries(Audio2DReader PRIVATE ui)
+add_executable(Sillon WIN32 src/main.cpp src/icon.rc)
+target_link_libraries(Sillon PRIVATE ui)
 
 enable_testing()
 add_executable(tests tests/tests.cpp)
@@ -52,12 +52,12 @@ add_test(NAME tests COMMAND tests)
 
 if(MSVC)
     target_compile_options(core PRIVATE /W4)
-    target_link_options(Audio2DReader PRIVATE /ENTRY:wmainCRTStartup)
+    target_link_options(Sillon PRIVATE /ENTRY:wmainCRTStartup)
 endif()
 
 if(WIN32)
     file(GLOB OPENCV_FFMPEG "${OpenCV_DIR}/x64/vc*/bin/opencv_videoio_ffmpeg*_64.dll")
-    foreach(target Audio2DReader tests)
+    foreach(target Sillon tests)
         add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_RUNTIME_DLLS:${target}> ${OPENCV_FFMPEG} $<TARGET_FILE_DIR:${target}> COMMAND_EXPAND_LISTS)
     endforeach()
