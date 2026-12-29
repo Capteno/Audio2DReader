@@ -23,7 +23,7 @@ FetchContent_Declare(imgui URL https://github.com/ocornut/imgui/archive/refs/tag
 FetchContent_Declare(miniaudio URL https://github.com/mackron/miniaudio/archive/refs/tags/0.11.25.tar.gz SOURCE_SUBDIR none)
 FetchContent_MakeAvailable(glfw imgui miniaudio)
 
-add_library(core STATIC src/camera.cpp src/disc.cpp src/sonogram.cpp src/strip.cpp src/synth.cpp src/video.cpp)
+add_library(core STATIC src/camera.cpp src/disc.cpp src/engraving.cpp src/sonogram.cpp src/strip.cpp src/synth.cpp src/video.cpp)
 target_include_directories(core PUBLIC src)
 target_link_libraries(core PUBLIC ${OpenCV_LIBS})
 

@@ -81,6 +81,9 @@ bool drawShape(Shape& shape) {
     ImGui::SameLine();
     ImGui::RadioButton("Disc", &picked, int(Shape::Disc));
     ImGui::SetItemTooltip("Time runs clockwise from the white notch: turn the sheet or the phone, with the whole disc in view");
+    ImGui::SameLine();
+    ImGui::RadioButton("Engraving", &picked, int(Shape::Engraving));
+    ImGui::SetItemTooltip("A strip made of black lines: the louder, the thicker");
     if (picked == int(shape)) return false;
     shape = Shape(picked);
     return true;
@@ -101,7 +104,7 @@ void drawSheet(const Drawing& drawing, ImVec2 area) {
         drawLine(draw, at(kHole), at(1), kAccent, 2);
         return;
     }
-    const float x = origin.x + (drawing.margin + along * drawing.bare.cols) * scale, top = origin.y + drawing.margin * scale;
+    const float x = origin.x + (drawing.border() + along * drawing.bare.cols) * scale, top = origin.y + drawing.border() * scale;
     drawLine(draw, ImVec2(x, top), ImVec2(x, top + drawing.bare.rows * scale), kAccent, 2);
 }
 

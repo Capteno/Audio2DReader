@@ -7,8 +7,8 @@
 constexpr int kMelBands = 256;
 constexpr float kFocal = 0.8f;  // focal length of a phone filming, in longer sides of the frame: it sees 64 degrees
 
-// How the sonogram is laid out on the paper. Each has its file: strip.h and disc.h.
-enum class Shape { Strip, Disc };
+// How the sonogram is laid out on the paper. Each has its file: strip.h, disc.h and engraving.h.
+enum class Shape { Strip, Disc, Engraving };
 
 struct Settings {
     Shape shape           = Shape::Strip;
@@ -39,7 +39,7 @@ struct Analysis {
     Timing timing;
     cv::Mat threshold, closed;         // at most 960 pixels wide or high, unlike the coordinates below, which are the frame's
     std::vector<cv::Point> contour;
-    std::vector<cv::Point2f> corners;  // of a strip: top-left, top-right, bottom-right, bottom-left; empty if not found
+    std::vector<cv::Point2f> corners;  // of a strip or an engraving: top-left, top-right, bottom-right, bottom-left; empty if not found
     std::vector<cv::Point2f> rim, hole;  // outlines of a disc; empty if not found
     float turn = 0;                    // of a disc: what lies at its top, in turns clockwise from its notch
     cv::Mat sonogram;                  // rectified, kMelBands rows, low frequencies on top; empty if not found
@@ -54,6 +54,9 @@ Analysis analyse(const cv::Mat& bgr, const Settings& settings);
 // The columns the cursor crosses from one frame to the next, evenly spaced in time, as power per mel band.
 // Only the column of `to` if the motion between them is not found. Otherwise `travel` receives it, in columns.
 cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& settings, float* travel = nullptr);
+
+// Brightness of the paper everywhere, print included: the brightest point around, smoothed. From grey levels, as floats.
+cv::Mat paperLight(const cv::Mat& image);
 
 // From grey levels.
 cv::Mat toPower(const cv::Mat& levels, const Settings& settings);

@@ -1,6 +1,6 @@
 # Audio2DReader
 
-Plays a printed sonogram from a video. Film a sonogram by moving a phone over it, open the video, and the sound under the red cursor is rebuilt as the video plays, forward or backward.
+Plays a printed sonogram from a video. Film a sonogram by moving a phone over it, open the video, and the sound under the cursor is rebuilt as the video plays, forward or backward.
 
 ![Screenshot](docs/screenshot.png)
 
@@ -15,14 +15,15 @@ This is a C++ rewrite of a Python prototype made during an internship on reading
 
 The sound is generated continuously from the current column, so its pitch does not depend on the scanning speed or direction.
 
-## Two shapes
+## Three shapes
 
-The same sonogram can be laid out in two ways. Everything after step 2 is shared.
+The same sonogram can be laid out in three ways. Everything after step 2 is shared.
 
 - **Strip**: a rectangle, read by sliding the phone along it.
 - **Disc**: a ring, like a record. Time runs clockwise from a white notch, low frequencies are near the hole, and a needle at the top reads it as the sheet or the phone turns. Its rim is found as an ellipse, the hole gives the perspective, and the notch gives the start. If the phone flips its picture by a quarter of a turn, the needle follows. A disc holds up to 32 seconds, and must be entirely in view.
+- **Engraving**: a strip made of 94 black lines on bare paper, one per range of notes. The louder, the thicker. The first and last lines have a fixed thickness: they tell where the engraving lies and how black the ink is. Notes are a little less precise than on a strip.
 
-`strip.cpp` and `disc.cpp` hold what is specific to each shape, `sonogram.cpp` what they share.
+`strip.cpp`, `disc.cpp` and `engraving.cpp` hold what is specific to each shape, `sonogram.cpp` what they share.
 
 ## Build
 
@@ -39,9 +40,9 @@ build\Release\Audio2DReader.exe samples\phone\naps.mov
 
 The tabs follow the path of a sound. Each one keeps its work while you use another, and hands its result to the next. A file dropped on the window opens in the right tab.
 
-1. **Draw** turns a WAV, MP3 or FLAC file, or a part of it, into a sonogram to print. Play the sound to find the part, and select it with the mouse. Choose a strip or a disc. The PNG image has the format the reader needs, on a white border of the size you choose. One second of a strip is 86 pixels wide, so short parts work best. Keep the proportions when printing.
+1. **Draw** turns a WAV, MP3 or FLAC file, or a part of it, into a sonogram to print. Play the sound to find the part, and select it with the mouse. Choose a strip, a disc or an engraving. The PNG image has the format the reader needs, on a white border of the size you choose. One second of a strip is 86 pixels wide, so short parts work best. Keep the proportions when printing.
 2. **Film** makes a video of a sonogram as if a phone moved over it. It starts with a scan, or a turn of the disc, at the original tempo. To change the motion, pick a time on the timeline and frame the view: position, zoom, rotation and tilt are stored together as a key, and the camera moves smoothly between keys. Shake, blur, motion blur, noise and shadow make the whole video look filmed by hand.
-3. **Listen** plays the video of a sonogram, from a real phone or straight from the previous step, without exporting it. The side panel sets the speed and volume, shows the detection steps, and exposes the detection and noise settings. The sound of the whole video can be exported as a WAV file. A disc is recognised when a video opens; with a camera, pick the shape in the panel. It also plays live from a webcam, or from a phone used as one through a webcam app; the sound stops when the phone does.
+3. **Listen** plays the video of a sonogram, from a real phone or straight from the previous step, without exporting it. The side panel sets the speed and volume, shows the detection steps, and exposes the detection and noise settings. The sound of the whole video can be exported as a WAV file. The shape is recognised when a video opens; with a camera, pick the shape in the panel. It also plays live from a webcam, or from a phone used as one through a webcam app; the sound stops when the phone does.
 
 Exports are saved next to the source and never overwrite a file.
 

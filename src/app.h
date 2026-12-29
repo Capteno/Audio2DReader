@@ -2,6 +2,7 @@
 
 #include "camera.h"
 #include "disc.h"
+#include "engraving.h"
 #include "sonogram.h"
 #include "sound.h"
 #include "video.h"
@@ -54,6 +55,7 @@ struct Drawing {
     void open(const std::filesystem::path& path);
     void draw();
     void addMargin();
+    int border() const { return shape == Shape::Engraving ? margin * bare.rows / kMelBands : margin; }  // an engraving has more pixels
     size_t sample(float time) const { return std::min(sound.size(), size_t(time * kSampleRate + 0.5f)); }
     void select(float start, float end);
     void reshape(Shape next);

@@ -263,6 +263,28 @@ int main() {
     minute.select(10, 60);
     check(minute.from == 10 && minute.to == 10 + kDiscSeconds, "a disc holds no more");
 
+    // The engraving: drawn, filmed at an angle, cut or on a table, and read at the right band.
+    const cv::Mat print = drawEngraving(scale);
+    check(isEngraving(print) && !isEngraving(scale) && !isEngraving(record) && !isDisc(print), "an engraving is told from the other shapes");
+    const Settings asEngraving{.shape = Shape::Engraving};
+    for (const float part : {0.07f, 0.36f, 0.64f, 0.93f})
+        for (const float tilt : {0.f, 5.f}) {  // this drawing has no strokes to tell a stronger lean when a side is cut
+            const cv::Mat frame = film(print, {{0, part, 0.5f, 0.75f, tilt / 3, tilt, -tilt}}, 0, hd, {0, 1.5f, 0, 5, 0.2f});
+            const Analysis seen = analyse(frame, asEngraving);
+            check(seen.cursor >= 0, "an engraving is found");
+            cv::Point note;
+            cv::minMaxLoc(seen.sonogram.col(seen.cursor), nullptr, nullptr, nullptr, &note);
+            check(std::abs(note.y - (41 + int(part * 7) * 25)) <= 3, "an engraving is read at the right band");
+            check(analyse(frame, asDisc).rim.empty(), "an engraving is not a disc");
+        }
+    cv::Mat desk = film(print, {{0, 0.36f, 0.5f, 0.6f}}, 0, hd, {});
+    desk.rowRange(0, 60) = cv::Scalar(40, 70, 110);
+    desk.rowRange(hd.height - 60, hd.height) = cv::Scalar(40, 70, 110);
+    const Analysis onTable = analyse(desk, asEngraving);
+    check(onTable.corners.size() == 4 && std::abs(onTable.corners[0].y - 0.2f * hd.height) < 3, "the table around the sheet is not a line");
+    check(analyse(film(beats, scan, 1, hd, {}), asEngraving).sonogram.empty() && analyse(shoot(0.3f, 0, hd), asEngraving).sonogram.empty()
+          && analyse(cv::Mat(hd, CV_8UC3, cv::Scalar::all(255)), asEngraving).sonogram.empty(), "nothing else is an engraving");
+
     // A phone that flips its picture must not move the needle on the disc.
     const cv::Mat held = shoot(0.36f, 0, hd);
     cv::Mat flipped;

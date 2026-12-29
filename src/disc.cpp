@@ -34,18 +34,6 @@ float sample(const cv::Mat& image, cv::Point2f p) {
     return (top[0] * (1 - a) + top[1] * a) * (1 - b) + (bottom[0] * (1 - a) + bottom[1] * a) * b;
 }
 
-// Brightness of the paper everywhere, disc included: the brightest point around, smoothed.
-cv::Mat paperLight(const cv::Mat& image) {
-    cv::Mat paper;
-    cv::resize(image, paper, {image.cols / 8, image.rows / 8}, 0, 0, cv::INTER_AREA);
-    cv::GaussianBlur(paper, paper, {}, 1);
-    const int reach = std::max(paper.rows, paper.cols) * 5 / 16 | 1;
-    cv::dilate(paper, paper, cv::Mat::ones(reach, reach, CV_8U));
-    cv::blur(paper, paper, {reach, reach}, {-1, -1}, cv::BORDER_REPLICATE);
-    cv::resize(paper, paper, image.size(), 0, 0, cv::INTER_LINEAR);
-    return cv::max(paper, 1);
-}
-
 // From the unit circle to an ellipse.
 cv::Matx33f toEllipse(const cv::RotatedRect& e) {
     const float c = std::cos(e.angle * kPi / 180), s = std::sin(e.angle * kPi / 180);

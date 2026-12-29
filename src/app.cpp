@@ -45,13 +45,19 @@ void Drawing::open(const std::filesystem::path& path) {
 void Drawing::draw() {
     bare = drawSonogram({sound.begin() + sample(from), sound.begin() + sample(to)}, 0);
     if (shape == Shape::Disc) bare = drawDisc(bare);
+    if (shape == Shape::Engraving) bare = drawEngraving(bare);
     refresh = false;
     addMargin();
 }
 
 void Drawing::addMargin() {
-    cv::copyMakeBorder(bare, image, margin, margin, margin, margin, cv::BORDER_CONSTANT, 255);
-    show(preview, image);
+    const int size = border();
+    cv::copyMakeBorder(bare, image, size, size, size, size, cv::BORDER_CONSTANT, 255);
+    // Shrunk by the graphics card, the lines of an engraving would make false patterns.
+    cv::Mat shown = image;
+    const double scale = std::min(1800.0 / image.cols, 800.0 / image.rows);
+    if (shape == Shape::Engraving && scale < 1) cv::resize(image, shown, {}, scale, scale, cv::INTER_AREA);
+    show(preview, shown);
     message.clear();
 }
 
@@ -74,7 +80,7 @@ void Drawing::show(Texture& texture, const cv::Mat& image) {
 }
 
 void Drawing::save() {
-    const auto target = freeName(source, shape == Shape::Disc ? "_disc" : "_sonogram", ".png");
+    const auto target = freeName(source, shape == Shape::Disc ? "_disc" : shape == Shape::Engraving ? "_engraving" : "_sonogram", ".png");
     std::vector<uchar> png;
     cv::imencode(".png", image, png);
     std::ofstream file(target, std::ios::binary);  // cv::imwrite does not take accents in paths
@@ -152,14 +158,18 @@ void Studio::open(const std::filesystem::path& path) {
 }
 
 void Studio::film(const std::filesystem::path& path, const cv::Mat& image, bool keepMotion) {
-    const cv::Mat trimmed = withoutMargin(image);
+    cv::Mat trimmed = withoutMargin(image);
+    const bool engraved = isEngraving(trimmed);
+    // Finer than any frame shows, it would only film slower.
+    if (engraved && trimmed.rows > 2 * kMelBands)
+        cv::resize(trimmed, trimmed, {cvRound(trimmed.cols * 2.0 * kMelBands / trimmed.rows), 2 * kMelBands}, 0, 0, cv::INTER_AREA);
     message = output.writing() ? "Wait for the end of the export"
             : trimmed.cols < 8 || trimmed.rows < 8 ? "No sonogram in this image"
             : trimmed.cols > 32000 ? "This sonogram is too long"  // limit of cv::warpPerspective
             : "";
     if (!message.empty()) return;
     const double tempo = sonogram.empty() ? 1 : length / duration();
-    const Shape next = isDisc(trimmed) ? Shape::Disc : Shape::Strip;
+    const Shape next = engraved ? Shape::Engraving : isDisc(trimmed) ? Shape::Disc : Shape::Strip;
     keepMotion &= path == source && next == shape;
     source = path;
     shape = next;
@@ -434,10 +444,15 @@ void App::update(double elapsed) {
     const bool moved = index != shown, changed = moved || refresh;
     const int steps = std::clamp(std::abs(index - shown), 1, 4);  // fast playback skips frames
     cv::Mat columns = analysis.mel;
-    if (shown < 0) {  // a new video: only a disc is found as one
-        Settings disc = settings;
-        disc.shape = Shape::Disc;
-        settings.shape = analyse(video.frame(index), disc).rim.empty() ? Shape::Strip : Shape::Disc;
+    if (shown < 0) {  // a new video: only a disc or an engraving is found as one
+        settings.shape = Shape::Strip;
+        for (const Shape shape : {Shape::Disc, Shape::Engraving}) {
+            Settings other = settings;
+            other.shape = shape;
+            if (analyse(video.frame(index), other).sonogram.empty()) continue;
+            settings.shape = shape;
+            break;
+        }
     }
     if (changed) {
         columns = look(moved ? video.frame(index) : frame);

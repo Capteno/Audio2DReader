@@ -1,12 +1,13 @@
 #include "sonogram.h"
 #include "disc.h"
+#include "engraving.h"
 #include "strip.h"
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
 
 Analysis analyse(const cv::Mat& bgr, const Settings& s) {
-    return s.shape == Shape::Disc ? analyseDisc(bgr, s) : analyseStrip(bgr, s);
+    return s.shape == Shape::Disc ? analyseDisc(bgr, s) : s.shape == Shape::Engraving ? analyseEngraving(bgr, s) : analyseStrip(bgr, s);
 }
 
 cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& s, float* found) {
@@ -25,6 +26,18 @@ cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings&
     cv::Mat columns = read(from, from.centre + travel / count, travel / count, count);
     read(to, to.centre, 0, 1).copyTo(columns.col(count - 1));
     return columns;
+}
+
+cv::Mat paperLight(const cv::Mat& image) {
+    cv::Mat paper;
+    cv::resize(image, paper, {image.cols / 8, image.rows / 8}, 0, 0, cv::INTER_AREA);
+    cv::GaussianBlur(paper, paper, {}, 1);
+    const int reach = std::max(paper.rows, paper.cols) * 5 / 16 | 1;
+    cv::dilate(paper, paper, cv::Mat::ones(reach, reach, CV_8U));
+    cv::blur(paper, paper, {reach, reach}, {-1, -1}, cv::BORDER_REPLICATE);
+    cv::resize(paper, paper, image.size(), 0, 0, cv::INTER_LINEAR);
+    cv::max(paper, 1, paper);
+    return paper;
 }
 
 // From grey levels to power.
