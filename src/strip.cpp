@@ -6,7 +6,6 @@
 namespace {
 
 constexpr int kPoints = 80;  // per side
-constexpr float kPrint = 0.85f;  // of the light of the paper: what is darker may be printed
 
 // Fits the line that most points agree on, trying every pair. Returns the number of points that agree.
 // A top or a bottom runs `across`: the points that a neighbouring side adds at its end cannot win.
@@ -180,50 +179,44 @@ std::vector<cv::Point2f> findQuad(const std::vector<cv::Point>& contour) {
     return quad;
 }
 
-// Refits each side to the outermost points of a contour, so that a notch or a spur does not move the corners.
-// The top and the bottom follow the second contour unless the first is clearly straighter, the other sides the first.
-// `used` tells if the second one served.
-std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point> (&contours)[2], cv::Size frame,
-                                        const std::vector<cv::Point2f>& quad, bool (&cut)[4], bool& used) {
-    cv::Vec4f sides[4];  // direction, point
-    int most[4] = {};
-    used = false;
-    for (int c = 0; c < 2; ++c) {
-        const cv::Rect box = cv::boundingRect(contours[c]);
-        std::vector<int> top(box.width, frame.height), bottom(box.width, -1), left(box.height, frame.width), right(box.height, -1);
-        for (const auto& point : contours[c]) {
-            const int x = point.x - box.x, y = point.y - box.y;
-            top[x] = std::min(top[x], point.y);
-            bottom[x] = std::max(bottom[x], point.y);
-            left[y] = std::min(left[y], point.x);
-            right[y] = std::max(right[y], point.x);
-        }
-        for (int side = 0; side < 4; ++side) {
-            const bool across = side % 2 == 0;
-            if (c && !across) continue;  // the edge of a shadow would pass for a side
-            const auto& outermost = side == 0 ? top : side == 1 ? right : side == 2 ? bottom : left;
-            const int last = (across ? frame.height : frame.width) - 1;
-            std::vector<int> visible;
-            for (int at = 0; at < int(outermost.size()); ++at)
-                if (outermost[at] > 3 && outermost[at] < last - 3) visible.push_back(at);  // or it is the edge of the frame
-            // A tenth of the top or the bottom is enough to extend it. Where the frame cuts a column, a bright stroke can pass
-            // for a short side.
-            if (visible.size() < std::max<size_t>(1, outermost.size() / (across ? 10 : 2))) continue;
-            std::vector<cv::Point2f> points;
-            for (int i = 0; i < kPoints; ++i) {
-                const int at = visible[size_t((i + 0.5f) * visible.size() / kPoints)], value = outermost[at];
-                points.push_back(across ? cv::Point2f(float(box.x + at), float(value)) : cv::Point2f(float(value), float(box.y + at)));
-            }
-            cv::Vec4f line;
-            const int votes = fitSide(points, across, 1.5f, line);
-            if (votes < kPoints / 2 || votes < (c ? 0.9f : 1.f) * most[side]) continue;
-            most[side] = votes;
-            sides[side] = line;
-            used |= c == 1;
-        }
+// Refits each side to the outermost points of the contour, so that a notch or a spur does not move the corners.
+std::vector<cv::Point2f> straightenQuad(const std::vector<cv::Point>& contour, cv::Size frame,
+                                        const std::vector<cv::Point2f>& quad, bool (&cut)[4]) {
+    const cv::Rect box = cv::boundingRect(contour);
+    std::vector<int> top(box.width, frame.height), bottom(box.width, -1), left(box.height, frame.width), right(box.height, -1);
+    for (const auto& point : contour) {
+        const int x = point.x - box.x, y = point.y - box.y;
+        top[x] = std::min(top[x], point.y);
+        bottom[x] = std::max(bottom[x], point.y);
+        left[y] = std::min(left[y], point.x);
+        right[y] = std::max(right[y], point.x);
     }
-    for (int side = 0; side < 4; ++side) {
-        cut[side] = !most[side];
+
+    cv::Vec4f sides[4];  // direction, point
+    for (const int side : {0, 2, 1, 3}) {
+        const bool across = side % 2 == 0;
+        const auto& outermost = side == 0 ? top : side == 1 ? right : side == 2 ? bottom : left;
+        const int last = (across ? frame.height : frame.width) - 1;
+        // Above the top and below the bottom, there is only a shadow or a spur.
+        const auto beyond = [&](int at) {
+            const auto height = [&](const cv::Vec4f& line) { return line[3] + (outermost[at] - line[2]) * line[1] / line[0]; };
+            return !across && ((!cut[0] && box.y + at < height(sides[0])) || (!cut[2] && box.y + at > height(sides[2])));
+        };
+        std::vector<int> visible;
+        size_t length = 0;
+        for (int at = 0; at < int(outermost.size()); ++at) {
+            if (beyond(at)) continue;
+            ++length;
+            if (outermost[at] > 3 && outermost[at] < last - 3) visible.push_back(at);  // or it is the edge of the frame
+        }
+        std::vector<cv::Point2f> points;
+        for (int i = 0; i < kPoints && !visible.empty(); ++i) {
+            const int at = visible[size_t((i + 0.5f) * visible.size() / kPoints)], value = outermost[at];
+            points.push_back(across ? cv::Point2f(float(box.x + at), float(value)) : cv::Point2f(float(value), float(box.y + at)));
+        }
+        // A tenth of the top or the bottom is enough to extend it. Where the frame cuts a column, a bright stroke can pass for
+        // a short side.
+        cut[side] = visible.empty() || visible.size() < length / (across ? 10 : 2) || fitSide(points, across, 1.5f, sides[side]) < kPoints / 2;
         if (!cut[side]) continue;
         const cv::Point2f from = quad[side], along = quad[(side + 1) % 4] - from;
         sides[side] = {along.x, along.y, from.x, from.y};
@@ -425,29 +418,27 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     a.contour = largest();
     if (cv::contourArea(a.contour) < 0.02 * small.total()) return a;
 
-    // Loud notes along a side are light grey, and look like paper. So here is a second outline, of all that touches the first
-    // and is darker than the paper: right for them, but wrong where a shadow falls on the paper.
-    cv::Mat light, whole;
-    cv::resize(brightest, light, small.size() / 2, 0, 0, cv::INTER_AREA);
-    light.convertTo(light, CV_32F);
-    paperLight(light).convertTo(light, CV_8U, kPrint);
+    // Loud notes along a side are light grey, and look like paper. So each side goes on outwards, until it meets the paper.
+    cv::Mat light, ink;
+    cv::resize(brightest, light, small.size() / 8, 0, 0, cv::INTER_AREA);
+    cv::dilate(light, light, cv::Mat::ones(7, 7, CV_8U));  // near enough to see a shadow as darker paper
+    cv::blur(light, light, {3, 3}, {-1, -1}, cv::BORDER_REPLICATE);
     cv::resize(light, light, small.size(), 0, 0, cv::INTER_LINEAR);
-    whole = a.closed | (blurred(inside) < light);
-    cv::morphologyEx(whole, whole, cv::MORPH_CLOSE, cv::Mat::ones(5, 5, CV_8U));
-    cv::copyMakeBorder(whole, whole, 1, 1, 1, 1, cv::BORDER_CONSTANT, 0);
-    cv::floodFill(whole, cv::Point(std::clamp(a.contour[0].x, 0, small.cols - 1) + 1, std::clamp(a.contour[0].y, 0, small.rows - 1) + 1), 128);
-    whole = whole == 128;
-    cv::findContours(whole, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE, {-1, -1});
+    ink = blurred(inside) < light * 0.9;
+    cv::morphologyEx(ink, ink, cv::MORPH_CLOSE, cv::Mat::ones(9, 9, CV_8U));
+    cv::Mat grown = a.closed.clone();
+    const cv::Rect frame({}, small.size());
+    for (const cv::Point& from : a.contour)
+        for (const cv::Point step : {cv::Point(0, -1), cv::Point(1, 0), cv::Point(0, 1), cv::Point(-1, 0)})
+            for (cv::Point at = from + step; frame.contains(at) && !a.closed.at<uchar>(at) && ink.at<uchar>(at); at += step)
+                grown.at<uchar>(at) = 255;
+    a.closed = grown;
+    cv::findContours(grown, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
+    a.contour = largest();
     a.timing.end("Contour");
 
     bool cut[4] = {};  // sides out of the frame
-    bool used;
-    const std::vector<cv::Point> outlines[] = {a.contour, largest()};
-    auto quad = straightenQuad(outlines, small.size(), findQuad(a.contour), cut, used);
-    if (used) {
-        a.contour = outlines[1];
-        a.closed = whole(cv::Rect({1, 1}, small.size())).clone();
-    }
+    auto quad = straightenQuad(a.contour, small.size(), findQuad(a.contour), cut);
     for (auto& corner : quad) corner *= scale;
     for (auto& point : a.contour) point *= scale;
     a.timing.end("Sides");

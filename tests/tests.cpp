@@ -66,13 +66,14 @@ int main() {
     noSonogram(cv::Rect(0, 100, 300, 300)) = cv::Scalar::all(230);
     check(analyse(noSonogram, {}).mel.empty(), "no sound on a table with blank paper");
 
-    // Loud low notes are light grey: all along the top, then here and there with a shadow across the sheet.
-    for (const bool shadow : {false, true}) {
+    // Loud low notes are light grey: all along the top, then here and there with a shadow across the sheet or along the top.
+    const std::vector<cv::Point> shadows[] = {{}, {{200, 0}, {600, 0}, {400, 540}, {0, 540}}, {{0, 70}, {960, 70}, {960, 300}, {0, 300}}};
+    for (const auto& shadow : shadows) {
         cv::Mat loud = paper({{100, 120}, {860, 120}, {860, 420}, {100, 420}}, band);
-        for (int x = 100; x < 860; x += 40) cv::rectangle(loud, {x, 120, shadow ? 25 : 40, 45}, cv::Scalar::all(170), cv::FILLED);
-        if (shadow) {
+        for (int x = 100; x < 860; x += 40) cv::rectangle(loud, {x, 120, shadow.empty() ? 40 : 25, 45}, cv::Scalar::all(170), cv::FILLED);
+        if (!shadow.empty()) {
             cv::Mat light(loud.size(), CV_8UC3, cv::Scalar::all(255));
-            cv::fillConvexPoly(light, std::vector<cv::Point>{{200, 0}, {600, 0}, {400, 540}, {0, 540}}, cv::Scalar::all(180));
+            cv::fillConvexPoly(light, shadow, cv::Scalar::all(180));
             cv::GaussianBlur(light, light, {}, 5);
             cv::multiply(loud, light, loud, 1 / 255.0);
         }
