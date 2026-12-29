@@ -229,10 +229,7 @@ Analysis analyseEngraving(const cv::Mat& bgr, const Settings& s) {
 
     cv::Mat levels = (rows.rowRange(2, kRows) / black - kThin) * (255 / (kThick - kThin));
     cv::resize(levels, levels, {columns, kMelBands}, 0, 0, cv::INTER_LINEAR);
-    const float floor = std::min(s.noiseFloor, 254.f);
-    double white = 255;
-    if (!s.paperWhite) cv::minMaxLoc(levels, nullptr, &white);
-    levels = cv::min(cv::max((levels - floor) * (255 / std::max(1.0, white - floor)), 0), 255);
+    levels = spreadLevels(levels, s);
     levels.convertTo(a.sonogram, CV_8U);
     if (a.cursor >= 0) a.mel = toPower(levels.col(a.cursor), s);
     a.timing.end("Thickness of the lines");

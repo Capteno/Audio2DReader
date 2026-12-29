@@ -134,6 +134,8 @@ struct App {
     Video video;
     Speaker speaker;
     Settings settings;
+    Recogniser recogniser;
+    bool automatic = true;  // the shape follows what is in view
     std::filesystem::path source;
     std::string name, message;
 
@@ -192,6 +194,7 @@ struct App {
     // Shows and analyses an image. Returns the columns crossed since the last one.
     cv::Mat look(const cv::Mat& next, float* travel = nullptr);
 
+    void recognise();  // looks for the shape from scratch
     void restart(const std::filesystem::path& path, const std::string& title);
     bool busy();  // the export still needs the video
 

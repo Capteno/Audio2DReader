@@ -9,9 +9,6 @@
 #include <fstream>
 #include <iterator>
 
-// The sonogram without its white margin.
-static cv::Mat withoutMargin(const cv::Mat& image) { return image(cv::boundingRect(image < 128)); }
-
 void Texture::upload(const cv::Mat& image) {
     cv::Mat rgba;
     cv::cvtColor(image, rgba, image.channels() == 1 ? cv::COLOR_GRAY2RGBA : cv::COLOR_BGR2RGBA);
@@ -152,13 +149,15 @@ void Studio::open(const std::filesystem::path& path) {
             message = "This file cannot be read";
             return;
         }
-        image = drawSonogram(sound);
+        image = drawSonogram(sound, 0);
+    } else {
+        image = image(cv::boundingRect(image < 250));  // without its margin: held low notes are nearly as white
     }
     film(path, image, false);
 }
 
 void Studio::film(const std::filesystem::path& path, const cv::Mat& image, bool keepMotion) {
-    cv::Mat trimmed = withoutMargin(image);
+    cv::Mat trimmed = image;
     const bool engraved = isEngraving(trimmed);
     // Finer than any frame shows, it would only film slower.
     if (engraved && trimmed.rows > 2 * kMelBands)
@@ -281,14 +280,18 @@ bool App::busy() {
 void App::write() {
     const auto path = freeName(source, "_sound", ".wav");
     const int count = video.loaded();
-    output.start(path, count, [this, path, count, settings = settings, rate = video.fps() * speed](std::stop_token stop) {
+    output.start(path, count, [this, path, count, settings = settings, automatic = automatic, rate = video.fps() * speed](std::stop_token stop) {
         std::vector<cv::Mat> columns(count);
         cv::parallel_for_({0, count}, [&](const cv::Range& range) {
             Analysis before;
-            if (range.start) before = analyse(video.frame(range.start - 1), settings);
+            Settings own = settings;
+            if (automatic) own.shape = Shape::Strip;
+            Recogniser recogniser;
+            const auto read = [&](int i) { return automatic ? recogniser.read(video.frame(i), own) : analyse(video.frame(i), own); };
+            if (range.start) before = read(range.start - 1);
             for (int i = range.start; i < range.end && !stop.stop_requested(); ++i, ++output.written) {
-                Analysis now = analyse(video.frame(i), settings);
-                columns[i] = columnsBetween(before, now, settings);
+                Analysis now = read(i);
+                columns[i] = columnsBetween(before, now, own);
                 before = std::move(now);
             }
         }, count / 16.0);  // each part reads one more frame, so not too many parts
@@ -308,6 +311,13 @@ void App::write() {
     });
 }
 
+void App::recognise() {
+    automatic = true;
+    recogniser = {};
+    settings.shape = Shape::Strip;
+    settings.needle = 0;
+}
+
 void Motion::add(float travel, double now) {
     position += travel;
     if (std::abs(position - anchor) < 4) return;
@@ -322,7 +332,7 @@ void App::watch(const std::string& title) {
     message.clear();
     if (!output.writing()) output.outcome = 0;
     motion = {};
-    settings.needle = 0;
+    recognise();
     turnSeen = -1;
     direction = 1;
     frame = {};
@@ -366,7 +376,8 @@ void App::updateLive() {
 cv::Mat App::look(const cv::Mat& next, float* travel) {
     frame = next;
     refresh = false;
-    Analysis now = analyse(frame, settings);
+    Analysis now = automatic ? recogniser.read(frame, settings) : analyse(frame, settings);
+    now.timing.end("Other shapes");
     if (live && !now.rim.empty()) {
         const double when = glfwGetTime();
         const float flip = when - turnSeen < 1 ? cameraFlip(turn, now.turn) : 0;
@@ -398,7 +409,7 @@ void App::restart(const std::filesystem::path& path, const std::string& title) {
     name = title;
     output.outcome = 0;
     waiting = false;
-    settings.needle = 0;
+    recognise();
     position = 0;
     direction = 1;
     shown = -1;
@@ -444,16 +455,6 @@ void App::update(double elapsed) {
     const bool moved = index != shown, changed = moved || refresh;
     const int steps = std::clamp(std::abs(index - shown), 1, 4);  // fast playback skips frames
     cv::Mat columns = analysis.mel;
-    if (shown < 0) {  // a new video: only a disc or an engraving is found as one
-        settings.shape = Shape::Strip;
-        for (const Shape shape : {Shape::Disc, Shape::Engraving}) {
-            Settings other = settings;
-            other.shape = shape;
-            if (analyse(video.frame(index), other).sonogram.empty()) continue;
-            settings.shape = shape;
-            break;
-        }
-    }
     if (changed) {
         columns = look(moved ? video.frame(index) : frame);
         shown = index;

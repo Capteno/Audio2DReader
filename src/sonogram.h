@@ -37,9 +37,11 @@ struct Timing {
 
 struct Analysis {
     Timing timing;
+    Shape shape = Shape::Strip;        // the one it was read as
     cv::Mat threshold, closed;         // at most 960 pixels wide or high, unlike the coordinates below, which are the frame's
     std::vector<cv::Point> contour;
     std::vector<cv::Point2f> corners;  // of a strip or an engraving: top-left, top-right, bottom-right, bottom-left; empty if not found
+    bool straight = false;             // the top and the bottom of a strip are both in view
     std::vector<cv::Point2f> rim, hole;  // outlines of a disc; empty if not found
     float turn = 0;                    // of a disc: what lies at its top, in turns clockwise from its notch
     cv::Mat sonogram;                  // rectified, kMelBands rows, low frequencies on top; empty if not found
@@ -51,12 +53,25 @@ struct Analysis {
 
 Analysis analyse(const cv::Mat& bgr, const Settings& settings);
 
+// Reads the images of a video whose shape is unknown and may change. Looking for every shape in every image would be too slow.
+class Recogniser {
+public:
+    Analysis read(const cv::Mat& bgr, Settings& settings);  // changes the shape in the settings
+
+private:
+    bool known_ = false;
+    int images_ = 0;
+};
+
 // The columns the cursor crosses from one frame to the next, evenly spaced in time, as power per mel band.
 // Only the column of `to` if the motion between them is not found. Otherwise `travel` receives it, in columns.
 cv::Mat columnsBetween(const Analysis& from, const Analysis& to, const Settings& settings, float* travel = nullptr);
 
 // Brightness of the paper everywhere, print included: the brightest point around, smoothed. From grey levels, as floats.
 cv::Mat paperLight(const cv::Mat& image);
+
+// Silences the levels up to the noise floor, and spreads the others up to white.
+cv::Mat spreadLevels(const cv::Mat& levels, const Settings& settings);
 
 // From grey levels.
 cv::Mat toPower(const cv::Mat& levels, const Settings& settings);

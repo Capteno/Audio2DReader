@@ -341,10 +341,15 @@ void drawPanel(App& app) {
 
     section("Shape");
     if (drawShape(app.settings.shape)) {
+        app.automatic = false;
         app.settings.needle = 0;
-        app.analysis = {};
         app.refresh = !app.frame.empty();
     }
+    if (ImGui::Checkbox("Automatic", &app.automatic)) {
+        if (app.automatic) app.recognise();
+        app.refresh = !app.frame.empty();
+    }
+    ImGui::SetItemTooltip("Follows the shape in view. Picking one keeps it");
     section("View");
     ImGui::Checkbox("Outline", &app.showOutline);
     ImGui::SameLine();

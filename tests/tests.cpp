@@ -1,4 +1,5 @@
 #include "app.h"
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <cmath>
 #include <cstdio>
@@ -300,6 +301,23 @@ int main() {
     check(analyse(film(beats, scan, 1, hd, {}), asEngraving).sonogram.empty() && analyse(shoot(0.3f, 0, hd), asEngraving).sonogram.empty()
           && analyse(cv::Mat(hd, CV_8UC3, cv::Scalar::all(255)), asEngraving).sonogram.empty(), "nothing else is an engraving");
 
+    // The shape may change in the middle of a video, and a part of a shape is not taken for another one.
+    const cv::Mat blank(hd, CV_8UC3, cv::Scalar::all(255)), ring = shoot(0.3f, 0, hd);
+    const cv::Mat band1 = film(beats, scan, 1, hd, {}), lines = film(print, {{0, 0.36f, 0.5f, 0.75f}}, 0, hd, {});
+    Recogniser recogniser;
+    Settings followed;
+    const auto shapeAfter = [&](const cv::Mat& image, int times) {
+        for (int i = 0; i < times; ++i) recogniser.read(image, followed);
+        return followed.shape;
+    };
+    check(shapeAfter(blank, 5) == Shape::Strip && shapeAfter(ring, 1) == Shape::Disc, "a disc is recognised after blank paper");
+    check(shapeAfter(film(record, {{0, 1.1f, 0.5f, 0.85f}}, 0, hd, {}), 20) == Shape::Disc, "half a disc is not a strip");
+    check(shapeAfter(band1, 1) == Shape::Strip && shapeAfter(lines, 16) == Shape::Engraving, "a strip can follow, then an engraving");
+    check(shapeAfter(film(print, {{0, 0.36f, 0.7f, 1.3f}}, 0, hd, {}), 20) == Shape::Engraving, "an engraving seen from too close is not a strip");
+    check(shapeAfter(blank, 1) == Shape::Strip && shapeAfter(band1, 20) == Shape::Strip, "a strip can follow an engraving after blank paper");
+    const Analysis asRing = analyse(ring, asDisc), asBand = analyse(band1, {});
+    check(columnsBetween(asRing, asBand, {}).cols == 1, "no motion is looked for between two shapes");
+
     // A phone that flips its picture must not move the needle on the disc.
     const cv::Mat held = shoot(0.36f, 0, hd);
     cv::Mat flipped;
@@ -391,11 +409,22 @@ int main() {
     }
     check(steady && slow.until < 300 / 30.0 + 0.4, "a slow scan is heard without a break, then stops");
 
+    // Low notes held all along are as light as paper, and must not be cut like a margin.
+    std::vector<float> bass(3 * kSampleRate);
+    for (size_t i = 0; i < bass.size(); ++i) bass[i] = float(0.5 * std::sin(2 * CV_PI * 55 * i / kSampleRate) + 0.3 * std::sin(2 * CV_PI * 440 * i / kSampleRate));
+
     // An export goes on while the other tabs are used, and filming something else waits for its end.
     glfwInit();
     {
         App app;
         app.tab = kFilm;
+        app.studio.film("bass.wav", drawSonogram(bass, 0), false);
+        check(app.studio.sonogram.rows == kMelBands, "a drawn sonogram is filmed whole");
+        const auto saved = std::filesystem::temp_directory_path() / "sillon_bass.png";
+        cv::imwrite(saved.string(), drawSonogram(bass));
+        app.studio.open(saved);
+        check(app.studio.sonogram.rows == kMelBands, "and so is an exported one, without its margin");
+        std::filesystem::remove(saved);
         app.studio.film(file, strokes, false);
         app.studio.write();
         const auto target = app.studio.output.target;
@@ -411,6 +440,11 @@ int main() {
         std::filesystem::remove(target);
 
         while (!app.video.finished()) std::this_thread::yield();
+        app.settings.shape = Shape::Engraving;
+        app.restart(file, "again");
+        app.update(0);
+        check(app.settings.shape == Shape::Strip && app.analysis.cursor >= 0, "a new video does not keep the shape of the last one");
+        app.pause();
         app.write();
         const auto wav = app.output.target;
         app.open("other.mp4");

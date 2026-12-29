@@ -184,10 +184,7 @@ cv::Mat unroll(const cv::Mat& gray, const cv::Mat& paper, const cv::Matx33f& vie
     const int silent = int(std::ceil(kStart * kTurnColumns));
     strip.colRange(0, silent) = 0;
     strip.colRange(kTurnColumns - silent, kTurnColumns) = 0;
-    const float floor = std::min(s.noiseFloor, 254.f);
-    double white = 255;
-    if (!s.paperWhite) cv::minMaxLoc(strip, nullptr, &white);
-    strip = (strip - floor) * (255 / std::max(1.0, white - floor));
+    strip = spreadLevels(strip, s);
     strip.convertTo(strip, CV_8U);
     return strip;
 }

@@ -365,10 +365,7 @@ cv::Mat denoise(const cv::Mat& image, const Settings& s) {
         clean = image - black;
         if (s.paperWhite) clean = clean.mul(255 / cv::max(255 - black, 40));
     }
-    const float floor = std::min(s.noiseFloor, 254.f);
-    double white = 255;
-    if (!s.paperWhite) cv::minMaxLoc(clean, nullptr, &white);
-    return cv::min(cv::max((clean - floor) * (255 / std::max(1.0, white - floor)), 0), 255);
+    return spreadLevels(clean, s);
 }
 
 } // namespace
@@ -439,6 +436,7 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
 
     bool cut[4] = {};  // sides out of the frame
     auto quad = straightenQuad(a.contour, small.size(), findQuad(a.contour), cut);
+    a.straight = !cut[0] && !cut[2];
     for (auto& corner : quad) corner *= scale;
     for (auto& point : a.contour) point *= scale;
     a.timing.end("Sides");
