@@ -428,9 +428,11 @@ Analysis analyseStrip(const cv::Mat& bgr, const Settings& s) {
     // Loud notes along a side are light grey, and look like paper. So here is a second outline, of all that touches the first
     // and is darker than the paper: right for them, but wrong where a shadow falls on the paper.
     cv::Mat light, whole;
-    brightest.convertTo(light, CV_32F);
-    blurred(inside).convertTo(whole, CV_32F);
-    whole = a.closed | (whole < kPrint * paperLight(light));
+    cv::resize(brightest, light, small.size() / 2, 0, 0, cv::INTER_AREA);
+    light.convertTo(light, CV_32F);
+    paperLight(light).convertTo(light, CV_8U, kPrint);
+    cv::resize(light, light, small.size(), 0, 0, cv::INTER_LINEAR);
+    whole = a.closed | (blurred(inside) < light);
     cv::morphologyEx(whole, whole, cv::MORPH_CLOSE, cv::Mat::ones(5, 5, CV_8U));
     cv::copyMakeBorder(whole, whole, 1, 1, 1, 1, cv::BORDER_CONSTANT, 0);
     cv::floodFill(whole, cv::Point(std::clamp(a.contour[0].x, 0, small.cols - 1) + 1, std::clamp(a.contour[0].y, 0, small.rows - 1) + 1), 128);
