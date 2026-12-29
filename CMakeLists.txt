@@ -42,7 +42,7 @@ target_include_directories(ui PUBLIC
     ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${miniaudio_SOURCE_DIR})
 target_link_libraries(ui PUBLIC core glfw OpenGL::GL)
 
-add_executable(Audio2DReader WIN32 src/main.cpp)
+add_executable(Audio2DReader WIN32 src/main.cpp src/icon.rc)
 target_link_libraries(Audio2DReader PRIVATE ui)
 
 enable_testing()

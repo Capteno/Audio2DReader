@@ -570,12 +570,22 @@ void drawStudioPanel(App& app) {
     ImGui::PopItemWidth();
 }
 
-// The bottom of a panel: export, go to the next step, and what happened.
+// The bottom of a panel: what happened, go to the next step, export. Each has its own row, the same in every tab.
 void drawExport(App& app) {
     const ImVec2 wide(-1, 0);
-    if (app.tab == kDraw) {
-        ImGui::BeginDisabled(app.drawing.image.empty());
-        if (ImGui::Button("Export the image", wide)) app.drawing.save();
+    const bool draw = app.tab == kDraw, film = app.tab == kFilm;
+    Export& output = film ? app.studio.output : app.output;
+    const int outcome = draw ? 0 : output.outcome.load();
+    const std::string& message = draw ? app.drawing.message : film ? app.studio.message : app.message;
+    ImGui::BeginChild("message", ImVec2(0, -2 * ImGui::GetFrameHeightWithSpacing()));
+    ImGui::TextWrapped("%s", (draw && app.studio.output.writing() ? "A video is being exported"
+                              : outcome == 2 ? "Saved " + utf8(output.target.filename())
+                              : outcome == 3 ? "The file could not be written" : message).c_str());
+    ImGui::EndChild();
+
+    ImGui::BeginDisabled(draw ? app.drawing.image.empty() : film ? app.studio.sonogram.empty()
+                         : app.live || !app.video.finished() || !app.video.loaded());
+    if (draw) {
         ImGui::BeginDisabled(app.studio.output.writing());
         if (accentButton("Film it  >", wide)) {
             app.studio.film(app.drawing.source, app.drawing.bare, true);
@@ -583,27 +593,20 @@ void drawExport(App& app) {
             else app.drawing.message = app.studio.message;
         }
         ImGui::EndDisabled();
-        ImGui::EndDisabled();
-        ImGui::TextWrapped("%s", app.studio.output.writing() ? "A video is being exported" : app.drawing.message.c_str());
-        return;
+    } else if (film) {
+        if (accentButton("Listen to it  >", wide)) app.listen();
+    } else {
+        ImGui::Dummy(ImVec2(0, ImGui::GetFrameHeight()));  // the last step
     }
-    const bool film = app.tab == kFilm;
-    Export& output = film ? app.studio.output : app.output;
-    const int outcome = output.outcome;
-    ImGui::BeginDisabled(film ? app.studio.sonogram.empty() : app.live || !app.video.finished() || !app.video.loaded());
     if (outcome == 1) {
         ImGui::ProgressBar(output.progress(), ImVec2(-ImGui::GetFontSize() * 5, 0));
         ImGui::SameLine();
         if (ImGui::Button("Cancel", wide)) output.writer.request_stop();
-    } else if (ImGui::Button(film ? "Export the video" : "Export the sound", wide)) {
-        film ? app.studio.write() : app.write();
+    } else if (ImGui::Button(draw ? "Export the image" : film ? "Export the video" : "Export the sound", wide)) {
+        draw ? app.drawing.save() : film ? app.studio.write() : app.write();
     }
-    if (!film) ImGui::SetItemTooltip("The whole video, forward, at the speed above");
-    if (film && accentButton("Listen to it  >", wide)) app.listen();
+    if (!draw && !film) ImGui::SetItemTooltip("The whole video, forward, at the speed above");
     ImGui::EndDisabled();
-    const std::string& message = film ? app.studio.message : app.message;
-    ImGui::TextWrapped("%s", (outcome == 2 ? "Saved " + utf8(output.target.filename())
-                              : outcome == 3 ? "The file could not be written" : message).c_str());
 }
 
 // The three steps, in order.
